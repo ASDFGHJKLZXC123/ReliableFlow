@@ -12,6 +12,7 @@ from app.db.base import Base
 
 if TYPE_CHECKING:
     from app.models.job import Job
+    from app.models.webhook import WebhookDelivery, WebhookEndpoint
 
 
 class Workspace(Base):
@@ -24,6 +25,8 @@ class Workspace(Base):
 
     api_keys: Mapped[list["APIKey"]] = relationship("APIKey", back_populates="workspace")
     jobs: Mapped[list["Job"]] = relationship("Job", back_populates="workspace")
+    webhook_endpoints: Mapped[list["WebhookEndpoint"]] = relationship("WebhookEndpoint", back_populates="workspace")
+    webhook_deliveries: Mapped[list["WebhookDelivery"]] = relationship("WebhookDelivery", back_populates="workspace")
 
 
 class APIKey(Base):

@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.job import Job, JobAttempt, JobStatus
 from app.services.retry import calculate_next_run_after, should_dead_letter
 from app.services.transitions import apply_transition
+from app.services.webhook_delivery_service import create_deliveries_for_job
 
 Handler = Callable[[Job], Awaitable[None]]
 
@@ -116,6 +117,16 @@ async def process_job_once(
         duration_ms = int((finished_at - now).total_seconds() * 1000)
         apply_transition(job, JobStatus.succeeded)
         attempt.status = JobStatus.succeeded
+        delivery_payload = {
+            "job_id": str(job.id),
+            "workspace_id": str(job.workspace_id),
+            "job_type": job.job_type,
+            "status": "succeeded",
+            "payload": job.payload,
+        }
+        await create_deliveries_for_job(
+            str(job.id), str(job.workspace_id), "job.succeeded", delivery_payload, db
+        )
         logger.info(
             "job_succeeded",
             extra={

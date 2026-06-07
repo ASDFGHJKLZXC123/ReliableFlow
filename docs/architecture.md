@@ -21,8 +21,12 @@
 | Worker service | `app/services/worker.py` | `claim_next_job`, `process_job_once`, `recover_stuck_jobs`, `WorkerConfig` |
 | Retry service | `app/services/retry.py` | `calculate_retry_delay_seconds`, `calculate_next_run_after`, `should_dead_letter` |
 | Scheduler | `app/scheduler/main.py` | Placeholder — recurring job creation (future capstone) |
+| Webhook endpoint routes | `app/api/routes/webhook_endpoints.py` | CRUD + test-fire for `WebhookEndpoint`; secret masked on all reads except create |
+| Webhook delivery routes | `app/api/routes/webhook_deliveries.py` | List/detail/attempts for `WebhookDelivery` |
+| Webhook delivery service | `app/services/webhook_delivery_service.py` | `generate_hmac_secret`, `sign_payload`, `verify_signature`, `classify_response`, `deliver_webhook` |
+| Mock receiver | `mock_receiver/app.py` | Minimal FastAPI receiver that verifies HMAC signatures for local testing |
 
-## Database Models (Capstone 1 + Capstone 2)
+## Database Models (Capstone 1 + Capstone 2 + Capstone 3)
 
 | Model | Table | Notes |
 |---|---|---|
@@ -30,6 +34,9 @@
 | `ApiKey` | `api_keys` | `key_hash` (SHA-256), `workspace_id` FK, `revoked` flag |
 | `Job` | `jobs` | `job_type`, `payload`, `status` enum, `idempotency_key`, `workspace_id` FK; Capstone 2 adds: `priority`, `run_after`, `attempt_count`, `max_attempts`, `locked_by`, `locked_until`, `last_error`; `idx_jobs_ready` index |
 | `JobAttempt` | `job_attempts` | `job_id` FK, attempt metadata; `worker_id` added in Capstone 2; populated by `process_job_once` |
+| `WebhookEndpoint` | `webhook_endpoints` | `workspace_id` FK, `name`, `url`, `secret` (HMAC key, masked on reads), `event_types` (JSONB), `is_active`, `max_attempts`, `timeout_seconds`; added in Capstone 3 |
+| `WebhookDelivery` | `webhook_deliveries` | `workspace_id` FK, `job_id` FK, `endpoint_id` FK, `event_type`, `status`, `payload_json`, `next_attempt_at`, `attempt_count`, `max_attempts`; added in Capstone 3 |
+| `WebhookDeliveryAttempt` | `webhook_delivery_attempts` | `delivery_id` FK, `attempt_number`, `request_url`, `request_headers_json`, `request_body_hash`, `response_status_code`, `response_body_preview`, `error_message`, `latency_ms`; added in Capstone 3 |
 
 ## Job Status Enum
 
@@ -43,7 +50,7 @@ running → canceled
 
 Canonical transitions are defined in `app/services/transitions.py`.
 
-## API Endpoints (Capstone 1)
+## API Endpoints (Capstone 1 + Capstone 3)
 
 | Method | Path | Auth | Description |
 |---|---|---|---|
@@ -52,6 +59,15 @@ Canonical transitions are defined in `app/services/transitions.py`.
 | POST | `/api/v1/jobs` | `X-Api-Key` | Create job; 201 new, 200 on idempotency match |
 | GET | `/api/v1/jobs` | `X-Api-Key` | List jobs for workspace; `?status=` filter |
 | GET | `/api/v1/jobs/{job_id}` | `X-Api-Key` | Fetch single job; 404 on miss |
+| POST | `/api/v1/webhook-endpoints` | `X-Api-Key` | Create endpoint; 201; raw secret returned once |
+| GET | `/api/v1/webhook-endpoints` | `X-Api-Key` | List endpoints; secret masked as `rf_whsec_***` |
+| GET | `/api/v1/webhook-endpoints/{id}` | `X-Api-Key` | Fetch endpoint; secret masked |
+| PATCH | `/api/v1/webhook-endpoints/{id}` | `X-Api-Key` | Update endpoint fields; secret masked |
+| DELETE | `/api/v1/webhook-endpoints/{id}` | `X-Api-Key` | Delete endpoint; 204 |
+| POST | `/api/v1/webhook-endpoints/{id}/test` | `X-Api-Key` | Send signed test event to endpoint URL |
+| GET | `/api/v1/webhook-deliveries` | `X-Api-Key` | List deliveries; `?status=` filter; pagination |
+| GET | `/api/v1/webhook-deliveries/{id}` | `X-Api-Key` | Fetch single delivery; 404 on miss |
+| GET | `/api/v1/webhook-deliveries/{id}/attempts` | `X-Api-Key` | List attempts for a delivery |
 
 ## Authentication Flow
 
@@ -80,11 +96,34 @@ Canonical transitions are defined in `app/services/transitions.py`.
 - `calculate_next_run_after(attempt_number, now, jitter_seconds=0)`
 - `should_dead_letter(attempt_count, max_attempts=5)`
 
+## Webhook HMAC Signing (Capstone 3)
+
+Every webhook delivery request includes the following headers:
+
+| Header | Value |
+|---|---|
+| `X-ReliableFlow-Event` | Event type string (e.g., `job.succeeded`) |
+| `X-ReliableFlow-Delivery-Id` | UUID of the `WebhookDelivery` row |
+| `X-ReliableFlow-Timestamp` | Unix epoch seconds as a string |
+| `X-ReliableFlow-Signature` | `sha256=<hmac-sha256 hex>` |
+
+Signature payload: `<timestamp>.<raw body bytes>`. The HMAC key is the plain 64 hex char endpoint secret (as returned by `generate_hmac_secret`; no prefix). Read responses show the secret masked as `rf_whsec_***`. Receivers must validate `X-ReliableFlow-Signature` using `hmac.compare_digest` to prevent timing attacks.
+
+`app/services/webhook_delivery_service.py` exports `sign_payload(secret, timestamp, body)` and `verify_signature(secret, timestamp, body, header_value)`.
+
+## Capstone 3 Caveats
+
+- The suite uses mocked DB sessions and in-process transports (`ASGITransport`). No live-DB or live-HTTP integration test.
+- The async dispatcher poller is not yet implemented. `deliver_webhook` exists in the service but is not wired to a background loop.
+- No replay or dead-letter re-queue endpoint in this capstone.
+- Migration `0003` DDL verified offline only (`alembic upgrade head --sql`).
+- `mock_receiver/app.py` HMAC verification is covered in-process via `ASGITransport` (valid and invalid signature cases). No live HTTP receiver proof.
+
 ## Future Boundaries
 
-The following are out of scope for Capstone 2 and will be added in later capstones:
+The following are out of scope for Capstone 3 and will be added in later capstones:
 
-- Webhook endpoint CRUD and signed delivery (Capstone 3)
+- Async dispatcher poller / dead-letter replay endpoint (Capstone 4+)
 - Idempotency race hardening and scheduler service (Capstone 4+)
 - Structured logs, metrics endpoint, audit events, CI/CD (Capstone 5–6)
 - Live-DB concurrency tests for `FOR UPDATE SKIP LOCKED` (Capstone 6)

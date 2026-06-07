@@ -13,6 +13,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base
 
 if TYPE_CHECKING:
+    from app.models.webhook import WebhookDelivery
     from app.models.workspace import Workspace
 
 
@@ -70,6 +71,7 @@ class Job(Base):
 
     workspace: Mapped["Workspace"] = relationship("Workspace", back_populates="jobs")
     attempts: Mapped[list["JobAttempt"]] = relationship("JobAttempt", back_populates="job")
+    webhook_deliveries: Mapped[list["WebhookDelivery"]] = relationship("WebhookDelivery", back_populates="job")
 
 
 class JobAttempt(Base):

@@ -41,7 +41,7 @@ make -n test
 make -n lint
 make -n dev
 
-# 3. run tests (no live services required — all mocked)
+# 3. run tests (no live services required — mocked/faked DB sessions and in-process ASGITransport where applicable)
 make test
 
 # 4. run linter
@@ -320,3 +320,202 @@ config = WorkerConfig(worker_id="w-1", lock_seconds=300, jitter_seconds=0)
 ```
 
 > **Note:** Worker tests use `AsyncMock` to replace the SQLAlchemy async session. `FOR UPDATE SKIP LOCKED` behavior and real transaction semantics require a live PostgreSQL instance, which is deferred to Capstone 6.
+
+---
+
+## Capstone 3 — Webhook Delivery
+
+Capstone 3 adds webhook endpoint CRUD, signed delivery (HMAC SHA-256), and delivery/attempt inspection routes. All examples assume the API is running on `localhost:8000` and use `X-Api-Key` authentication. No replay or dead-letter re-queue endpoints are implemented in this capstone.
+
+> **Note:** The test suite runs without live DB or live HTTP; DB interactions are mocked and mock-receiver proof is in-process. No live-DB integration test. The async dispatcher poller is not yet wired — deliveries are stored but not dispatched automatically.
+
+### POST /api/v1/webhook-endpoints — create endpoint (raw secret returned once)
+
+```bash
+curl -s -X POST http://localhost:8000/api/v1/webhook-endpoints \
+  -H "X-Api-Key: $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Order Events",
+    "url": "https://example.com/hooks/orders",
+    "event_types": ["job.succeeded", "job.failed"],
+    "is_active": true,
+    "max_attempts": 5,
+    "timeout_seconds": 10
+  }' | python3 -m json.tool
+# HTTP 201
+# {
+#   "id": "aabbccdd-1234-5678-abcd-000000000001",
+#   "workspace_id": "...",
+#   "name": "Order Events",
+#   "url": "https://example.com/hooks/orders",
+#   "secret": "<64 hex chars>",   <-- raw secret (plain hex, no prefix), shown ONCE; store it now
+#   "event_types": ["job.succeeded", "job.failed"],
+#   "is_active": true,
+#   "max_attempts": 5,
+#   "timeout_seconds": 10,
+#   "created_at": "2026-06-06T12:00:00Z",
+#   "updated_at": "2026-06-06T12:00:00Z"
+# }
+
+export ENDPOINT_ID="aabbccdd-1234-5678-abcd-000000000001"
+export WHSEC="<64 hex chars from above>"
+```
+
+### GET /api/v1/webhook-endpoints — list endpoints (secret masked)
+
+```bash
+curl -s http://localhost:8000/api/v1/webhook-endpoints \
+  -H "X-Api-Key: $API_KEY" \
+  | python3 -m json.tool
+# [
+#   {
+#     "id": "aabbccdd-1234-5678-abcd-000000000001",
+#     "secret": "rf_whsec_***",   <-- masked on all list/detail responses
+#     ...
+#   }
+# ]
+```
+
+### GET /api/v1/webhook-endpoints/{endpoint_id} — get endpoint detail
+
+```bash
+curl -s http://localhost:8000/api/v1/webhook-endpoints/$ENDPOINT_ID \
+  -H "X-Api-Key: $API_KEY" \
+  | python3 -m json.tool
+# HTTP 200 — full endpoint object, secret masked as "rf_whsec_***"
+```
+
+### PATCH /api/v1/webhook-endpoints/{endpoint_id} — update endpoint
+
+```bash
+curl -s -X PATCH http://localhost:8000/api/v1/webhook-endpoints/$ENDPOINT_ID \
+  -H "X-Api-Key: $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"is_active": false}' \
+  | python3 -m json.tool
+# HTTP 200 — updated endpoint, is_active: false, secret masked
+```
+
+### DELETE /api/v1/webhook-endpoints/{endpoint_id} — delete endpoint
+
+```bash
+curl -s -o /dev/null -w "%{http_code}" \
+  -X DELETE http://localhost:8000/api/v1/webhook-endpoints/$ENDPOINT_ID \
+  -H "X-Api-Key: $API_KEY"
+# 204
+```
+
+### POST /api/v1/webhook-endpoints/{endpoint_id}/test — send test event
+
+Sends a signed `webhook.test` event to the endpoint URL immediately (live HTTP call).
+
+```bash
+curl -s -X POST http://localhost:8000/api/v1/webhook-endpoints/$ENDPOINT_ID/test \
+  -H "X-Api-Key: $API_KEY" \
+  | python3 -m json.tool
+# {"success": true, "status_code": 200, "response_preview": "ok"}
+# or on network error:
+# {"success": false, "error": "..."}
+```
+
+The test request includes these HMAC-signed headers:
+
+```
+Content-Type: application/json
+X-ReliableFlow-Event: webhook.test
+X-ReliableFlow-Delivery-Id: test
+X-ReliableFlow-Timestamp: <unix epoch seconds>
+X-ReliableFlow-Signature: sha256=<hmac-sha256 of "<timestamp>.<body>">
+```
+
+### GET /api/v1/webhook-deliveries — list deliveries
+
+```bash
+curl -s "http://localhost:8000/api/v1/webhook-deliveries?status=pending&limit=10" \
+  -H "X-Api-Key: $API_KEY" \
+  | python3 -m json.tool
+# {
+#   "items": [
+#     {
+#       "id": "...",
+#       "endpoint_id": "...",
+#       "event_type": "job.succeeded",
+#       "status": "pending",
+#       "attempt_count": 0,
+#       "max_attempts": 5,
+#       "next_attempt_at": "2026-06-06T12:00:00Z",
+#       "created_at": "2026-06-06T12:00:00Z",
+#       "updated_at": "2026-06-06T12:00:00Z"
+#     }
+#   ],
+#   "total": 1
+# }
+# Valid status values: pending, sending, succeeded, failed, dead_letter
+```
+
+### GET /api/v1/webhook-deliveries/{delivery_id} — get delivery detail
+
+```bash
+DELIVERY_ID="ddddeeee-0000-0000-0000-000000000001"
+
+curl -s http://localhost:8000/api/v1/webhook-deliveries/$DELIVERY_ID \
+  -H "X-Api-Key: $API_KEY" \
+  | python3 -m json.tool
+# HTTP 200 — full delivery object
+# HTTP 404 if not found or belongs to a different workspace
+```
+
+### GET /api/v1/webhook-deliveries/{delivery_id}/attempts — list delivery attempts
+
+```bash
+curl -s http://localhost:8000/api/v1/webhook-deliveries/$DELIVERY_ID/attempts \
+  -H "X-Api-Key: $API_KEY" \
+  | python3 -m json.tool
+# [
+#   {
+#     "id": "...",
+#     "delivery_id": "...",
+#     "attempt_number": 1,
+#     "request_url": "https://example.com/hooks/orders",
+#     "request_headers_json": {"X-ReliableFlow-Signature": "sha256=...", ...},
+#     "request_body_hash": "sha256:<hex>",
+#     "response_status_code": 200,
+#     "response_body_preview": "ok",
+#     "error_message": null,
+#     "latency_ms": 42,
+#     "created_at": "2026-06-06T12:00:05Z"
+#   }
+# ]
+```
+
+### Capstone 3 proof command sequence
+
+```bash
+# Lint
+make lint
+# Expected: All checks passed
+
+# Test suite (117 tests — no live DB; DB/network mocked or in-process)
+make test
+# Expected: 117 passed
+
+# Lock file consistency
+uv lock --check
+# Expected: exit 0
+
+# Single migration head (0003 chains from 0002)
+uv run alembic heads
+# Expected: 0003 (head)
+
+# Offline SQL — verifies DDL for webhook tables without a live DB
+uv run alembic upgrade head --sql
+# Expected: CREATE TABLE statements for webhook_endpoints, webhook_deliveries,
+#           webhook_delivery_attempts; associated indexes
+
+# Import checks
+python -c "from app.models.webhook import WebhookEndpoint, WebhookDelivery, WebhookDeliveryAttempt; print('webhook models OK')"
+python -c "from app.services.webhook_delivery_service import sign_payload, verify_signature, generate_hmac_secret; print('webhook service OK')"
+python -c "from app.api.routes.webhook_endpoints import router; print('webhook_endpoints router OK')"
+python -c "from app.api.routes.webhook_deliveries import router; print('webhook_deliveries router OK')"
+```

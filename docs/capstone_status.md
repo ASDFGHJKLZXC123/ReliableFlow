@@ -5,7 +5,7 @@
 | 0 | API foundation: FastAPI, health endpoints (`/health/live`, `/health/ready`), Postgres + Redis connectivity checks, Alembic skeleton, Docker Compose backing services, Makefile, `.env.example`, project tooling | ✅ Complete |
 | 1 | Workspace + API-key auth, `jobs` / `job_attempts` tables, job API (create / list / detail), idempotency, centralized job state machine, 45 tests, seed scripts, proof docs | ✅ Complete / locked (v0.2-job-api) |
 | 2 | Worker service, PostgreSQL row-lock job claiming, retry/backoff, dead-letter queue, stuck-job recovery, worker/retry unit tests | ✅ Complete / locked (v0.3-worker-retry) |
-| 3 | Webhook endpoint CRUD, signed webhook delivery (HMAC SHA-256), delivery attempt history, retryable vs. permanent failure logic, mock receiver HMAC verification, contract tests | ⬜ Planned |
+| 3 | Webhook endpoint CRUD, signed webhook delivery (HMAC SHA-256), delivery attempt history, retryable vs. permanent failure logic, mock receiver HMAC verification, contract tests | ✅ Complete / locked (v0.4-webhook-delivery) — final lock-gate passed (Aristotle PASS, 2026-06-06) |
 | 4 | Idempotency hardening (atomic duplicate check, concurrency tests), scheduler service (cron parsing, recurring job creation) | ⬜ Planned |
 | 5 | Request ID middleware, structured JSON logs, metrics summary endpoint, audit events, debugging writeups (`duplicate_webhook_delivery`, `stuck_job_recovery`, `tenant_isolation_bug`) | ⬜ Planned |
 | 6 | Dockerfile + Docker Compose finalization (all services), GitHub Actions CI (lint / test / Docker build), README badges, architecture diagram, demo script, portfolio polish | ⬜ Planned |
@@ -144,3 +144,91 @@
 ### Final lock-gate
 
 Final lock-gate complete — Halley PASS. Capstone 2 locked as v0.3-worker-retry on 2026-06-06.
+
+---
+
+## Capstone 3 In-Progress Notes
+
+- Core Build date: 2026-06-06
+- Core Build verifier: Tesla PASS (fix iteration 2)
+- Proof Work date: 2026-06-06
+- Revision Work date: 2026-06-06
+- Portfolio Work date: 2026-06-06
+- Lock date: 2026-06-06
+- Final lock-gate verifier: Aristotle PASS (2026-06-06)
+- Status: **LOCKED — v0.4-webhook-delivery**
+
+### Core Build verifier command results (Tesla — fix iteration 2)
+
+| Command | Result |
+|---|---|
+| `make lint` | PASS |
+| `make test` | PASS — 117 passed |
+| `uv lock --check` | PASS |
+| `uv run alembic heads` | PASS — single head `0003` |
+| `uv run alembic upgrade head --sql` | PASS — offline DDL for `webhook_endpoints`, `webhook_deliveries`, `webhook_delivery_attempts` |
+| import checks (webhook models / routes / service) | PASS |
+
+### What was implemented
+
+- `app/models/webhook.py` — `WebhookEndpoint`, `WebhookDelivery`, `WebhookDeliveryAttempt` models
+- `app/schemas/webhook.py` — Pydantic v2 schemas for all webhook types
+- `app/services/webhook_delivery_service.py` — HMAC signing, verification, response classification, `deliver_webhook`
+- `app/api/routes/webhook_endpoints.py` — CRUD + test-fire routes
+- `app/api/routes/webhook_deliveries.py` — delivery list/detail/attempts routes
+- `alembic/versions/0003_capstone3_webhook.py` — migration chained from `0002`
+- `tests/test_webhooks.py` — 37 new tests (117 total)
+- `mock_receiver/app.py` — updated to verify HMAC signatures
+- `app/models/__init__.py`, `app/main.py` — webhook models registered and routers mounted
+
+### Final lock-gate command results
+
+| Command | Result |
+|---------|--------|
+| `git status --short` | PASS — all Capstone 3 staged files present |
+| `git diff --cached --check` | PASS — exit 0, no whitespace errors |
+| `git diff --check` | PASS — exit 0, no whitespace errors |
+| `make lint` | PASS — `All checks passed!` |
+| `make test` | PASS — 117 passed |
+| `uv lock --check` | PASS — lock file consistent |
+| `uv run alembic heads` | PASS — single head `0003` |
+| `uv run alembic upgrade head --sql` | PASS — offline DDL for all three Capstone 3 tables; migration chained `0002 → 0003` |
+| import checks (webhook models / schemas / routes / services / `process_job_once`) | PASS |
+
+### Verifier chain
+
+| Pass | Verifier | Outcome |
+|------|----------|---------|
+| Scope / Pre-Build | Raman | FAIL |
+| Scope / Pre-Build fix | Claude | — |
+| Scope / Pre-Build | Ptolemy | PASS |
+| Core Build | Godel | FAIL |
+| Core Build fix 1 | Claude | — |
+| Core Build | Confucius | FAIL |
+| Core Build fix 2 | Claude | — |
+| Core Build final | Tesla | PASS |
+| Proof Work | Banach | FAIL |
+| Proof Work fix 1 | Claude | — |
+| Proof Work | McClintock | PASS |
+| Pre-Revision Summary | Agent `019ea0cf-d936-7930-b00f-aba0ccf99f33` (Halley) | PASS |
+| Revision Work | Ohm | Exceeded scope — not a clean PASS |
+| Revision Work / Portfolio | Ampere | FAIL — final-state audit; reconciliation fix iteration 1 applied |
+| Revision Work / Portfolio | Leibniz | FAIL — wording overclaims; fix iteration 2 applied |
+| Revision Work / Portfolio | Pasteur | PASS (fix iteration 2) |
+| Final lock-gate documentation | Claude Code (lock pass) | Lock docs written; no source modified |
+| Final lock-gate independent verification | Descartes | FAIL — README misattributed final lock-gate to Pasteur; lock-doc fix iteration 1 applied |
+| Final lock-gate independent verification | Curie | FAIL — stale wording in lock log and capstone_status; lock-doc fix iteration 3 applied |
+| Final lock-gate independent verification | Aristotle | PASS (fix iteration 3) — final independent lock-gate PASS; Capstone 3 locked |
+
+### Known non-blocking caveats
+
+- The suite uses mocked/faked DB sessions and in-process ASGITransport; no live-DB or live-HTTP integration test.
+- No async dispatcher poller wired; deliveries are created and stored but not dispatched automatically.
+- No replay or dead-letter re-queue endpoint in this capstone.
+- Migration DDL verified offline only; no live-DB migration was run.
+- `mock_receiver/app.py` HMAC verification is covered in-process via `ASGITransport` (valid and invalid signature cases). No live HTTP receiver proof.
+- Exactly-once delivery is not claimed; ReliableFlow targets retry-safe, idempotent delivery.
+- `DEFAULT_HANDLERS` does not include `webhook.send`; `create_deliveries_for_job` is called as a `process_job_once` side effect, not through the handler registry.
+- Raw webhook secret is a plain 64-char hex string on endpoint creation; masked as `rf_whsec_***` on reads.
+- `deliver_webhook` is the canonical dispatch function name.
+- `FOR UPDATE SKIP LOCKED` live-DB concurrency proof remains deferred to Capstone 6.

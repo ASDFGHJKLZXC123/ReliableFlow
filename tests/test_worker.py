@@ -7,11 +7,23 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from unittest.mock import patch
 
 from app.models.job import JobStatus
 from app.services.transitions import InvalidTransitionError, apply_transition
 from app.services.worker import WorkerConfig, claim_next_job, process_job_once, recover_stuck_jobs
 from app.workers.main import is_shutdown_requested, request_shutdown
+
+
+@pytest.fixture(autouse=True)
+def _patch_create_deliveries(request):
+    """Patch create_deliveries_for_job so worker unit tests don't need real webhook DB setup."""
+    with patch(
+        "app.services.worker.create_deliveries_for_job",
+        new_callable=AsyncMock,
+        return_value=[],
+    ):
+        yield
 
 NOW = datetime(2024, 6, 1, 10, 0, 0, tzinfo=timezone.utc)
 WORKER_ID = "worker-test-1"
@@ -20,10 +32,12 @@ WORKER_ID = "worker-test-1"
 def _make_job(**overrides) -> SimpleNamespace:
     defaults = dict(
         id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
         job_type="email.mock_send",
         status=JobStatus.pending,
         attempt_count=0,
         max_attempts=5,
+        payload={},
         locked_by=None,
         locked_until=None,
         last_error=None,
