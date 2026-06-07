@@ -5,6 +5,7 @@ description = "Background job queue and webhook delivery platform"
 requires-python = ">=3.13"
 dependencies = [
   "alembic",
+  "greenlet",
   "asyncpg",
   "fastapi",
   "httpx",
