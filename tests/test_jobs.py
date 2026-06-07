@@ -347,6 +347,107 @@ async def test_idempotency_key_too_long_returns_422(authed_client):
     assert response.status_code == 422
 
 
+async def test_idempotency_atomic_conflict_returns_200(authed_client, ws):
+    """Simulate DB unique constraint violation on commit (concurrent race window).
+    The route must recover via rollback + re-fetch and return 200 with the existing job.
+    Caveat: mocked simulation only; true live-DB concurrency proof is deferred to Capstone 6.
+    """
+    from sqlalchemy.exc import IntegrityError as SAIntegrityError
+
+    existing = _job(ws.id, idempotency_key="race-key")
+
+    # First execute: lookup returns None (both requests passed the read check)
+    # Second execute (after rollback): returns the row committed by the other request
+    mock_lookup_none = MagicMock()
+    mock_lookup_none.scalar_one_or_none.return_value = None
+    mock_lookup_existing = MagicMock()
+    mock_lookup_existing.scalar_one_or_none.return_value = existing
+
+    mock_db = AsyncMock()
+    mock_db.add = MagicMock()
+    mock_db.commit = AsyncMock(side_effect=SAIntegrityError("unique violation", {}, Exception()))
+    mock_db.rollback = AsyncMock()
+    mock_db.execute = AsyncMock(side_effect=[mock_lookup_none, mock_lookup_existing])
+
+    async def _fake_get_session():
+        yield mock_db
+
+    app.dependency_overrides[get_session] = _fake_get_session
+    try:
+        response = await authed_client.post(
+            "/api/v1/jobs",
+            json={"job_type": "send_email", "payload": {"to": "u@example.com"}, "idempotency_key": "race-key"},
+        )
+    finally:
+        app.dependency_overrides.pop(get_session, None)
+
+    assert response.status_code == 200
+    assert response.json()["id"] == str(existing.id)
+    assert response.json()["idempotency_key"] == "race-key"
+    mock_db.rollback.assert_called_once()
+
+
+async def test_concurrent_idempotency_simulation_no_500(authed_client, ws):
+    """Simulates two concurrent duplicate requests via a session factory that returns
+    different mock sessions per call: the first succeeds (201), the second hits
+    IntegrityError and recovers (200). Both must be 2xx; neither 500.
+    Caveat: mocked simulation; true live-DB concurrency proof deferred to Capstone 6.
+    """
+    import asyncio
+    from sqlalchemy.exc import IntegrityError as SAIntegrityError
+
+    committed_job = _job(ws.id, idempotency_key="concurrent-key")
+    now = datetime.now(timezone.utc)
+
+    # Session 1: normal path - lookup miss, successful commit
+    mock_lookup_miss = MagicMock()
+    mock_lookup_miss.scalar_one_or_none.return_value = None
+
+    mock_db_normal = AsyncMock()
+    mock_db_normal.add = MagicMock()
+    mock_db_normal.commit = AsyncMock()
+    mock_db_normal.execute = AsyncMock(return_value=mock_lookup_miss)
+
+    def _populate(j):
+        j.id = committed_job.id
+        j.status = committed_job.status
+        j.created_at = now
+        j.updated_at = now
+
+    mock_db_normal.refresh = AsyncMock(side_effect=_populate)
+
+    # Session 2: conflict path - lookup miss, commit raises IntegrityError, re-fetch finds row
+    mock_lookup_miss2 = MagicMock()
+    mock_lookup_miss2.scalar_one_or_none.return_value = None
+    mock_lookup_found = MagicMock()
+    mock_lookup_found.scalar_one_or_none.return_value = committed_job
+
+    mock_db_conflict = AsyncMock()
+    mock_db_conflict.add = MagicMock()
+    mock_db_conflict.commit = AsyncMock(side_effect=SAIntegrityError("unique", {}, Exception()))
+    mock_db_conflict.rollback = AsyncMock()
+    mock_db_conflict.execute = AsyncMock(side_effect=[mock_lookup_miss2, mock_lookup_found])
+
+    sessions = iter([mock_db_normal, mock_db_conflict])
+
+    async def _factory_session():
+        yield next(sessions)
+
+    app.dependency_overrides[get_session] = _factory_session
+
+    body = {"job_type": "send_email", "payload": {"to": "u@example.com"}, "idempotency_key": "concurrent-key"}
+    r1, r2 = await asyncio.gather(
+        authed_client.post("/api/v1/jobs", json=body),
+        authed_client.post("/api/v1/jobs", json=body),
+    )
+
+    app.dependency_overrides.pop(get_session, None)
+
+    codes = {r1.status_code, r2.status_code}
+    assert 500 not in codes, f"Got 500 in concurrent simulation: {r1.status_code}, {r2.status_code}"
+    assert all(c in (200, 201) for c in codes), f"Unexpected codes: {r1.status_code}, {r2.status_code}"
+
+
 async def test_create_job_with_run_after_passes_to_job(authed_client, ws):
     run_after_str = "2099-01-01T00:00:00Z"
     created_jobs: list = []

@@ -31,7 +31,7 @@
 | Model | Table | Notes |
 |---|---|---|
 | `Workspace` | `workspaces` | Tenant root; `slug`, `name` |
-| `ApiKey` | `api_keys` | `key_hash` (SHA-256), `workspace_id` FK, `revoked` flag |
+| `ApiKey` | `api_keys` | `key_hash` (SHA-256), `workspace_id` FK, `is_revoked` flag (`api_keys.is_revoked`) |
 | `Job` | `jobs` | `job_type`, `payload`, `status` enum, `idempotency_key`, `workspace_id` FK; Capstone 2 adds: `priority`, `run_after`, `attempt_count`, `max_attempts`, `locked_by`, `locked_until`, `last_error`; `idx_jobs_ready` index |
 | `JobAttempt` | `job_attempts` | `job_id` FK, attempt metadata; `worker_id` added in Capstone 2; populated by `process_job_once` |
 | `WebhookEndpoint` | `webhook_endpoints` | `workspace_id` FK, `name`, `url`, `secret` (HMAC key, masked on reads), `event_types` (JSONB), `is_active`, `max_attempts`, `timeout_seconds`; added in Capstone 3 |
@@ -110,6 +110,31 @@ Every webhook delivery request includes the following headers:
 Signature payload: `<timestamp>.<raw body bytes>`. The HMAC key is the plain 64 hex char endpoint secret (as returned by `generate_hmac_secret`; no prefix). Read responses show the secret masked as `rf_whsec_***`. Receivers must validate `X-ReliableFlow-Signature` using `hmac.compare_digest` to prevent timing attacks.
 
 `app/services/webhook_delivery_service.py` exports `sign_payload(secret, timestamp, body)` and `verify_signature(secret, timestamp, body, header_value)`.
+
+## Capstone 4 Hardening Notes
+
+### Idempotency Race Recovery (job create)
+
+`POST /api/v1/jobs` retains the application-layer pre-check (read-then-write) for the common case and wraps the INSERT commit in an `IntegrityError` catch:
+
+1. On conflict: session is rolled back.
+2. A tenant-scoped re-fetch (`WHERE workspace_id = ... AND idempotency_key = ...`) retrieves the existing row.
+3. The existing row is returned as HTTP 200.
+
+No `INSERT ... ON CONFLICT` clause is used; recovery is at the application layer only. The existing partial unique index `(workspace_id, idempotency_key)` (created in migration `0001`) enforces uniqueness at the database level. Live-DB concurrency proof is deferred to Capstone 6.
+
+### Tenant Isolation
+
+All job and webhook queries already filter by `workspace_id`. `tests/test_tenant_isolation.py` makes this explicit with 11 cross-workspace tests covering job create/list/detail and webhook endpoint/delivery routes. Tests use mocked DB sessions; no live two-workspace proof exists yet.
+
+### API Key Auth (`X-Api-Key` / `api_keys.is_revoked`)
+
+Full contract documented in `docs/api_key_auth.md`. Key points:
+
+- Header: `X-Api-Key: rfk_<64 hex chars>`
+- Storage: SHA-256 hash only; raw key shown once, never stored.
+- Revocation: `api_keys.is_revoked` boolean; revoked keys return 401.
+- No `Authorization: Bearer` alias in Capstone 4; kept as a future option.
 
 ## Capstone 3 Caveats
 

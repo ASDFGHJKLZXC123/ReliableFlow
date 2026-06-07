@@ -6,7 +6,7 @@
 | 1 | Workspace + API-key auth, `jobs` / `job_attempts` tables, job API (create / list / detail), idempotency, centralized job state machine, 45 tests, seed scripts, proof docs | ✅ Complete / locked (v0.2-job-api) |
 | 2 | Worker service, PostgreSQL row-lock job claiming, retry/backoff, dead-letter queue, stuck-job recovery, worker/retry unit tests | ✅ Complete / locked (v0.3-worker-retry) |
 | 3 | Webhook endpoint CRUD, signed webhook delivery (HMAC SHA-256), delivery attempt history, retryable vs. permanent failure logic, mock receiver HMAC verification, contract tests | ✅ Complete / locked (v0.4-webhook-delivery) — final lock-gate passed (Aristotle PASS, 2026-06-06) |
-| 4 | Idempotency hardening (atomic duplicate check, concurrency tests), scheduler service (cron parsing, recurring job creation) | ⬜ Planned |
+| 4 | Idempotency race hardening (IntegrityError recovery against existing partial unique index, concurrency tests), explicit cross-workspace tenant isolation tests, API-key auth docs | ✅ Complete / locked (v0.5-saas-hardening, 2026-06-07) -- final independent lock-gate passed (Mill PASS, 2026-06-07) |
 | 5 | Request ID middleware, structured JSON logs, metrics summary endpoint, audit events, debugging writeups (`duplicate_webhook_delivery`, `stuck_job_recovery`, `tenant_isolation_bug`) | ⬜ Planned |
 | 6 | Dockerfile + Docker Compose finalization (all services), GitHub Actions CI (lint / test / Docker build), README badges, architecture diagram, demo script, portfolio polish | ⬜ Planned |
 
@@ -232,3 +232,180 @@ Final lock-gate complete — Halley PASS. Capstone 2 locked as v0.3-worker-retry
 - Raw webhook secret is a plain 64-char hex string on endpoint creation; masked as `rf_whsec_***` on reads.
 - `deliver_webhook` is the canonical dispatch function name.
 - `FOR UPDATE SKIP LOCKED` live-DB concurrency proof remains deferred to Capstone 6.
+
+---
+
+## Capstone 4 Notes
+
+- Pre-Build scope date: 2026-06-07
+- Core Build date: 2026-06-07
+- Core Build verifier: Parfit PASS (fix iteration 2, after Gauss/Sagan fix loop)
+- Proof Work date: 2026-06-07
+- Proof Work verifier: Hypatia PASS (fix iteration 3, after Singer/Chandrasekhar fix loop)
+- Pre-Revision Summary verifier: Harvey PASS
+- Revision Work date: 2026-06-07
+- Revision Work verifier: Dewey PASS
+- Portfolio Work date: 2026-06-07
+- Portfolio Work verifier: Peirce PASS (fix iteration 3, after Locke/Boole fix loop)
+- Lock-gate documentation pass: 2026-06-07
+- Final independent lock-gate verifier: Mill PASS (2026-06-07)
+- Lock date: 2026-06-07
+- Status: **LOCKED -- v0.5-saas-hardening**
+- Release label: **v0.5-saas-hardening** (no git tag created; lock commit boundary only)
+
+### Baseline (existing, not new work)
+
+workspaces, api_keys, SHA-256 key hashing, `X-Api-Key` header auth, `workspace_id` on jobs and
+webhooks, tenant filtering on all job/webhook queries, application-layer idempotency check,
+partial unique index on `(workspace_id, idempotency_key)`.
+
+### Scoped deliverables
+
+1. **Atomic idempotent job create** — harden application-layer read-then-write with
+   `IntegrityError` recovery against the existing partial unique index
+   `(workspace_id, idempotency_key)`: on conflict, rollback and tenant-scoped re-fetch return
+   the existing row as 200, so concurrent duplicate requests never return 500.
+   (`INSERT … ON CONFLICT` was a candidate option considered in Pre-Build planning but was not
+   what Core Build implemented.)
+2. **Cross-workspace tenant isolation tests** — explicit two-workspace test module covering
+   all job and webhook routes.
+3. **API-key auth docs** — `docs/api_key_auth.md` documenting `X-Api-Key` contract, rationale
+   for keeping it vs. Bearer, and 401 behavior.
+
+### Auth contract
+
+`X-Api-Key` is kept for backward compatibility. `Authorization: Bearer` alias is not added in
+Capstone 4. Original workflow doc's Bearer format is noted as a deliberate divergence.
+
+### Deferrals out of Capstone 4
+
+- Scheduler / cron / recurring jobs → Capstone 5
+- `audit_events` table → Capstone 5/6
+- Rate-limit middleware/placeholder → Capstone 5/6
+- Bearer alias → future capstone if chosen
+- Live-DB concurrency proof → Capstone 6
+
+### Core Build deliverables (complete)
+
+1. **Atomic idempotency hardening** — `app/api/routes/jobs.py` wraps commit in `IntegrityError`
+   catch; on conflict: rollback, re-fetch existing row, return 200. Application-layer pre-check
+   retained for the common (non-concurrent) case.
+2. **Tenant isolation tests** — `tests/test_tenant_isolation.py` (11 tests): asserts
+   `workspace_id` in all query WHERE clauses and that cross-workspace access returns 404/empty.
+3. **API-key auth docs** — `docs/api_key_auth.md` documents `X-Api-Key` contract, key format,
+   hashed storage, revocation, 401 cases, and rationale for not switching to Bearer.
+
+### Core Build test count
+
+130 total (117 baseline + 2 new idempotency + 11 new tenant isolation).
+
+### Core Build command results
+
+| Command | Result |
+|---------|--------|
+| `git diff --cached --check` | PASS |
+| `git diff --check` | PASS |
+| `make lint` | PASS — `All checks passed!` |
+| `make test` | PASS — 130 passed |
+| `uv lock --check` | PASS |
+| `uv run alembic heads` | PASS — single head `0003` (no new migration needed) |
+| `uv run alembic upgrade head --sql` | PASS — offline DDL printed; no schema changes since Capstone 3 (run during fix iteration 1) |
+
+### Core Build caveats
+
+- IntegrityError recovery path is mocked; true live-DB concurrency proof deferred to Capstone 6.
+- No new migration: partial unique index on `(workspace_id, idempotency_key)` was already in `0001`.
+- Revision Work, Portfolio Work, and final lock-gate remain outstanding.
+
+### Proof Work command results
+
+| Command | Result |
+|---------|--------|
+| `git diff --cached --check` | PASS |
+| `git diff --check` | PASS |
+| `make lint` | PASS -- `All checks passed!` |
+| `make test` | PASS -- 130 passed |
+| `uv lock --check` | PASS |
+| `uv run alembic heads` | PASS -- single head `0003` |
+| `uv run alembic upgrade head --sql` | PASS -- offline DDL for all tables through `0003`; no schema changes in Capstone 4 |
+| `uv run pytest tests/test_jobs.py tests/test_tenant_isolation.py` | PASS -- 31 passed |
+
+### Proof Work caveats
+
+- Live-DB concurrency proof remains deferred to Capstone 6; IntegrityError path is mocked only.
+- Tenant isolation tests verify query shape and route behavior via mocked sessions; no live two-workspace proof.
+- Migration DDL verified offline only.
+
+### Revision Work command results
+
+| Command | Result |
+|---------|--------|
+| `git diff --cached --check` | PASS -- exit 0 |
+| `git diff --check` | PASS -- exit 0 |
+| `make lint` | PASS -- All checks passed! |
+| `make test` | PASS -- 130 passed |
+| `uv lock --check` | PASS |
+| `uv run alembic heads` | PASS -- single head `0003` |
+| `uv run alembic upgrade head --sql` | PASS -- offline DDL for all tables through `0003` |
+| `uv run pytest tests/test_jobs.py tests/test_tenant_isolation.py` | PASS -- 31 passed |
+
+### Revision Work caveats
+
+- Non-ASCII punctuation in new Capstone 4 log files normalized to ASCII (em-dash -> --, arrow -> ->, ellipsis -> ...).
+- `app/services/job_status.py` removal deferred: a documented import check example in `docs/api_examples.md` and historical lock-gate records in `docs/capstone_status.md` reference the module; updating those would touch locked-capstone historical records. Deferred to a future cleanup capstone.
+- No source, test, migration, or config files changed in this pass.
+
+### Portfolio Work command results
+
+| Command | Result |
+|---------|--------|
+| `git diff --cached --check` | PASS -- exit 0 |
+| `git diff --check` | PASS -- exit 0 |
+| `make lint` | PASS -- All checks passed! |
+| `make test` | PASS -- 130 passed |
+| `uv lock --check` | PASS |
+| `uv run alembic heads` | PASS -- single head `0003` |
+| `uv run alembic upgrade head --sql` | PASS -- offline DDL for all tables through `0003` |
+| `uv run pytest tests/test_jobs.py tests/test_tenant_isolation.py` | PASS -- 31 passed (20 job + 11 tenant) |
+
+### Portfolio Work caveats
+
+- No source, test, migration, or config files changed in this pass (docs only).
+- IntegrityError recovery path is mocked; live-DB concurrency proof deferred to Capstone 6.
+- Tenant isolation tests verify query shape via mocked sessions; no live two-workspace proof.
+- No `ON CONFLICT` clause implemented.
+- No Bearer alias added.
+- Capstone 4 is LOCKED as v0.5-saas-hardening; final independent lock-gate passed (Mill PASS, 2026-06-07). (This bullet recorded the state at time of Portfolio Work pass; lock completed in the subsequent lock-gate documentation pass.)
+
+### Lock-gate documentation pass command results (2026-06-07)
+
+| Command | Result |
+|---------|--------|
+| `git diff --cached --check` | PASS -- exit 0 |
+| `git diff --check` | PASS -- exit 0 |
+| `make lint` | PASS -- All checks passed! |
+| `make test` | PASS -- 130 passed |
+| `uv lock --check` | PASS |
+| `uv run alembic heads` | PASS -- single head `0003` |
+| `uv run alembic upgrade head --sql` | PASS -- offline DDL for all tables through `0003` |
+| `uv run pytest tests/test_jobs.py tests/test_tenant_isolation.py` | PASS -- 31 passed (20 job + 11 tenant) |
+
+No source, test, migration, config, pyproject, or uv.lock files were touched in this pass.
+
+### Lock-gate documentation pass caveats
+
+- Final independent lock-gate: Mill PASS (2026-06-07). Capstone 4 LOCKED as v0.5-saas-hardening.
+- No git tag created; v0.5-saas-hardening is a release label / lock commit boundary only.
+- IntegrityError recovery is mocked only; no live-DB concurrency proof.
+- Tenant isolation tests verify query shape via mocked sessions; no live two-workspace proof.
+- No `ON CONFLICT` clause, no Bearer alias, no scheduler/audit/rate-limit, no new migration.
+
+### Implementation logs
+
+- `docs/implementation-logs/capstone-4/2026-06-07-capstone-4-start.md` (Pre-Build)
+- `docs/implementation-logs/capstone-4/2026-06-07-claude-code-core-build.md` (Core Build)
+- `docs/implementation-logs/capstone-4/2026-06-07-claude-code-proof-work.md` (Proof Work)
+- `docs/implementation-logs/capstone-4/2026-06-07-pre-revision-role-summary.md` (Pre-Revision Summary)
+- `docs/implementation-logs/capstone-4/2026-06-07-claude-code-revision-work.md` (Revision Work)
+- `docs/implementation-logs/capstone-4/2026-06-07-claude-code-portfolio-work.md` (Portfolio Work)
+- `docs/implementation-logs/capstone-4/2026-06-07-capstone-4-lock.md` (Lock-gate documentation pass)

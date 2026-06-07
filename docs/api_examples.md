@@ -519,3 +519,131 @@ python -c "from app.services.webhook_delivery_service import sign_payload, verif
 python -c "from app.api.routes.webhook_endpoints import router; print('webhook_endpoints router OK')"
 python -c "from app.api.routes.webhook_deliveries import router; print('webhook_deliveries router OK')"
 ```
+
+---
+
+## Capstone 4 -- Idempotency Race Hardening, Tenant Isolation, API-Key Auth Docs
+
+Capstone 4 adds atomic idempotency hardening (IntegrityError recovery), explicit
+cross-workspace tenant isolation tests, and API-key auth docs. No new HTTP endpoints
+are added. No new Alembic migration is needed (the partial unique index on
+`(workspace_id, idempotency_key)` was already created in `0001`).
+
+> **Important caveats:**
+> - IntegrityError race recovery is exercised via mocked `IntegrityError` injection in
+>   tests, NOT by live concurrent HTTP requests to a real PostgreSQL instance.
+> - Tenant isolation tests verify query shape (WHERE clause presence) and route behavior
+>   (404 for cross-workspace access) using mocked DB sessions, NOT two real workspaces
+>   against a live database.
+> - Live-DB concurrency proof and live tenant isolation proof are deferred to Capstone 6.
+> - The implementation uses application-layer `IntegrityError` catch + rollback +
+>   re-fetch. It does NOT use `INSERT ... ON CONFLICT` SQL syntax.
+
+### POST /api/v1/jobs with idempotency_key -- sequential duplicate (201 then 200)
+
+In the common case (no concurrent race), the application pre-checks for an existing row
+before inserting. A duplicate `idempotency_key` in the same workspace returns the
+existing job with HTTP 200.
+
+```bash
+export API_KEY="rfk_<your key>"
+
+# First request -- creates the job (201)
+curl -s -w "\nHTTP %{http_code}\n" -X POST http://localhost:8000/api/v1/jobs \
+  -H "X-Api-Key: $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"job_type": "send_invoice", "payload": {"invoice_id": 99}, "idempotency_key": "inv-99-2026-06-07"}'
+# {"id": "...", "status": "pending", ...}
+# HTTP 201
+
+# Second request with the same idempotency_key -- returns existing job (200)
+curl -s -w "\nHTTP %{http_code}\n" -X POST http://localhost:8000/api/v1/jobs \
+  -H "X-Api-Key: $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"job_type": "send_invoice", "payload": {"invoice_id": 99}, "idempotency_key": "inv-99-2026-06-07"}'
+# {"id": "...", "status": "pending", ...}   <-- same job id as first response
+# HTTP 200
+```
+
+Both responses return the same job object. The second call does not create a new job.
+
+### IntegrityError race recovery path (mocked test coverage only)
+
+Under concurrent duplicate requests (two threads hitting the pre-check simultaneously
+before either commits), both may pass the application-layer check and attempt INSERT.
+The second insert raises an `IntegrityError` from the partial unique index. The handler:
+
+1. Rolls back the failed transaction.
+2. Re-fetches the existing row filtered by `(workspace_id, idempotency_key)`.
+3. Returns the existing job as HTTP 200.
+
+This path is covered by `tests/test_jobs.py::test_idempotency_atomic_conflict_returns_200`
+and `test_concurrent_idempotency_simulation_no_500`, which inject a mocked
+`IntegrityError`. Live concurrent proof is NOT provided in Capstone 4.
+
+### Tenant isolation behavior (mocked test coverage only)
+
+A job or webhook resource created in workspace A is NOT visible from workspace B's API
+key. Attempts to access it return HTTP 404. This is enforced by a `workspace_id` filter
+in every query WHERE clause.
+
+```bash
+# Workspace A key can see its own job:
+curl -s http://localhost:8000/api/v1/jobs/$JOB_ID -H "X-Api-Key: $KEY_A"
+# HTTP 200
+
+# Workspace B key gets 404 for the same job_id:
+curl -s http://localhost:8000/api/v1/jobs/$JOB_ID -H "X-Api-Key: $KEY_B"
+# HTTP 404
+```
+
+The above behavior is verified by mocked tests only. Live two-workspace proof against a
+real database is deferred to Capstone 6.
+
+### X-Api-Key auth contract
+
+All protected routes require the `X-Api-Key` header. See `docs/api_key_auth.md` for full
+documentation. Quick reference:
+
+```bash
+# Valid key -- proceeds to the endpoint
+curl -s http://localhost:8000/api/v1/jobs -H "X-Api-Key: rfk_<64 hex chars>"
+
+# Missing key -- 401
+curl -s -o /dev/null -w "%{http_code}" http://localhost:8000/api/v1/jobs
+# 401
+
+# Revoked key -- 401 (is_revoked=true in api_keys table)
+curl -s http://localhost:8000/api/v1/jobs -H "X-Api-Key: rfk_<revoked key>"
+# {"detail": "Invalid API key"}
+# HTTP 401
+```
+
+### Capstone 4 proof command sequence
+
+```bash
+# Lint
+make lint
+# Expected: All checks passed!
+
+# Full test suite (130 tests -- no live DB)
+make test
+# Expected: 130 passed
+# Breakdown vs Capstone 3: +2 idempotency tests, +11 tenant isolation tests
+
+# Lock file consistency
+uv lock --check
+# Expected: exit 0
+
+# Migration head (unchanged from Capstone 3 -- no new migration in Capstone 4)
+uv run alembic heads
+# Expected: 0003 (head)
+
+# Offline DDL (unchanged schema)
+uv run alembic upgrade head --sql
+# Expected: same DDL as Capstone 3 (no Capstone 4 schema changes)
+
+# Targeted run of Capstone 4 test files
+uv run pytest tests/test_jobs.py tests/test_tenant_isolation.py
+# Expected: 31 passed (20 job tests + 11 tenant isolation tests)
+```

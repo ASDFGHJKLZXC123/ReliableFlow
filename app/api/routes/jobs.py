@@ -2,6 +2,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_workspace
@@ -40,7 +41,31 @@ async def create_job(
         **({"run_after": body.run_after} if body.run_after is not None else {}),
     )
     db.add(job)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        # Concurrent duplicate request likely hit the partial unique index before us.
+        # Recovery is gated solely on idempotency_key presence: if no key was supplied,
+        # there is nothing to re-fetch, so re-raise immediately. If a key is present,
+        # rollback and attempt a tenant-scoped re-fetch regardless of the specific
+        # IntegrityError subtype. SQLSTATE / UniqueViolation is not inspected.
+        if body.idempotency_key is None:
+            raise
+        await db.rollback()
+        result = await db.execute(
+            select(Job).where(
+                Job.workspace_id == workspace.id,
+                Job.idempotency_key == body.idempotency_key,
+            )
+        )
+        existing_job = result.scalar_one_or_none()
+        if existing_job is None:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Idempotency conflict but existing job not found",
+            )
+        response.status_code = status.HTTP_200_OK
+        return JobRead.model_validate(existing_job)
     await db.refresh(job)
     return JobRead.model_validate(job)
 

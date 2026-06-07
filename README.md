@@ -2,7 +2,7 @@
 
 ReliableFlow is a planned backend platform for submitting background jobs, processing them asynchronously, delivering signed webhooks, retrying failures safely, inspecting delivery attempts, replaying dead-letter jobs, and monitoring queue health.
 
-**Current state — Capstone 3 locked as v0.4-webhook-delivery (2026-06-06); final independent lock-gate passed (Aristotle PASS, 2026-06-06):** Capstone 0 is locked (FastAPI foundation, health endpoints, Alembic config, Docker Compose, tooling). Capstone 1 is locked (v0.2-job-api): `workspaces` and `api_keys` tables, SHA-256 API-key authentication (`X-Api-Key` header), `jobs` and `job_attempts` tables with `job_type`/`payload`/`idempotency_key`, `POST /api/v1/jobs`, `GET /api/v1/jobs` (with `?status=` filter), `GET /api/v1/jobs/{job_id}`, centralized job state transition service, functional seed and create_api_key scripts, and 45 tests. Capstone 2 is locked (v0.3-worker-retry): PostgreSQL row-lock job claiming (`SELECT … FOR UPDATE SKIP LOCKED`), four-step exponential backoff retry, dead-letter promotion, stuck-job recovery, graceful SIGTERM/SIGINT shutdown, and 35 new tests (80 total); final lock-gate passed (Halley PASS, 2026-06-06). Capstone 3 is locked (v0.4-webhook-delivery, 2026-06-06): webhook endpoint CRUD, HMAC SHA-256 signed delivery, delivery/attempt inspection routes, mock receiver HMAC verification, and 37 new tests (117 total); Revision/Portfolio reconciliation verified (Pasteur PASS, 2026-06-06); final independent lock-gate passed (Aristotle PASS, 2026-06-06). **Caveats:** the test suite uses mocked/faked DB sessions and in-process ASGITransport; no live-DB or live-HTTP integration test/proof — live `FOR UPDATE SKIP LOCKED` behavior is deferred to Capstone 6; migration DDL verified offline only; default job handlers are no-ops; recovery does not charge the attempt budget; no async dispatcher poller wired; deliveries are created/stored but not automatically dispatched; no replay/dead-letter re-queue endpoint; no exactly-once guarantee. Scheduling and observability are planned for later capstones.
+**Current state -- Capstone 3 locked as v0.4-webhook-delivery (2026-06-06); Capstone 4 LOCKED as v0.5-saas-hardening (2026-06-07); final independent lock-gate passed (Mill PASS, 2026-06-07):** Capstone 0 is locked (FastAPI foundation, health endpoints, Alembic config, Docker Compose, tooling). Capstone 1 is locked (v0.2-job-api): `workspaces` and `api_keys` tables, SHA-256 API-key authentication (`X-Api-Key` header), `jobs` and `job_attempts` tables with `job_type`/`payload`/`idempotency_key`, `POST /api/v1/jobs`, `GET /api/v1/jobs` (with `?status=` filter), `GET /api/v1/jobs/{job_id}`, centralized job state transition service, functional seed and create_api_key scripts, and 45 tests. Capstone 2 is locked (v0.3-worker-retry): PostgreSQL row-lock job claiming (`SELECT … FOR UPDATE SKIP LOCKED`), four-step exponential backoff retry, dead-letter promotion, stuck-job recovery, graceful SIGTERM/SIGINT shutdown, and 35 new tests (80 total); final lock-gate passed (Halley PASS, 2026-06-06). Capstone 3 is locked (v0.4-webhook-delivery, 2026-06-06): webhook endpoint CRUD, HMAC SHA-256 signed delivery, delivery/attempt inspection routes, mock receiver HMAC verification, and 37 new tests (117 total); Revision/Portfolio reconciliation verified (Pasteur PASS, 2026-06-06); final independent lock-gate passed (Aristotle PASS, 2026-06-06). **Caveats:** the test suite uses mocked/faked DB sessions and in-process ASGITransport; no live-DB or live-HTTP integration test/proof — live `FOR UPDATE SKIP LOCKED` behavior is deferred to Capstone 6; migration DDL verified offline only; default job handlers are no-ops; recovery does not charge the attempt budget; no async dispatcher poller wired; deliveries are created/stored but not automatically dispatched; no replay/dead-letter re-queue endpoint; no exactly-once guarantee. Scheduling and observability are planned for later capstones.
 
 The full build plan is in [BUILDING_PLAN.md](BUILDING_PLAN.md). Capstone progress is tracked in [docs/capstone_status.md](docs/capstone_status.md).
 
@@ -17,7 +17,7 @@ The full build plan is in [BUILDING_PLAN.md](BUILDING_PLAN.md). Capstone progres
 | Testing | pytest, pytest-asyncio, concurrency and E2E tests |
 | DevOps | Docker Compose, GitHub Actions |
 
-## Running Local Checks (Capstone 3)
+## Running Local Checks (through Capstone 4)
 
 **Option A — local dev with live DB (Postgres + Redis via Compose)**
 
@@ -33,7 +33,7 @@ make dev                               # run API on :8000 with hot-reload
 
 ```bash
 uv sync --group dev
-make test    # pytest — 117 tests
+make test    # pytest -- 130 tests (Capstone 4 adds 13: 2 idempotency + 11 tenant isolation)
 make lint    # ruff check
 ```
 
@@ -78,6 +78,15 @@ Core Build verified (Tesla PASS, fix iteration 2), Proof Work complete (McClinto
 
 Caveats: no async dispatcher poller wired; deliveries stored but not dispatched automatically; no replay/dead-letter re-queue endpoint; migration DDL verified offline only.
 
+## Portfolio Highlights (Capstone 4)
+
+- **Idempotency race hardening** -- `POST /api/v1/jobs` wraps the commit in an `IntegrityError` catch against the existing partial unique index `(workspace_id, idempotency_key)`; on conflict: rollback, tenant-scoped re-fetch, return 200. Concurrent duplicate requests never return 500. No `INSERT ... ON CONFLICT` implementation; recovery is handled at the application layer only.
+- **Tenant isolation audit** -- `tests/test_tenant_isolation.py` (11 tests) asserts that all job and webhook routes filter by `workspace_id` in WHERE clauses and that cross-workspace access returns 404 or empty results.
+- **API-key auth documentation** -- `docs/api_key_auth.md` documents the `X-Api-Key` header contract, SHA-256 hashed storage, `api_keys.is_revoked` flag behavior, 401 cases, and the rationale for not adding a `Bearer` alias in this capstone.
+- **13 new tests; 130 total** -- 2 idempotency race tests + 11 tenant isolation tests added to the 117-test Capstone 3 baseline.
+
+> **Honest caveats:** IntegrityError recovery is tested via mocked DB sessions only; no live-DB concurrency proof. Tenant isolation tests verify query shape and route behavior via mocked sessions; no live two-workspace proof. No `ON CONFLICT` clause implemented. No Bearer alias added. api_keys.is_revoked and X-Api-Key are documented; no SQLSTATE/UniqueViolation subtype inspection; IntegrityError recovery gated by idempotency_key presence. Capstone 4 LOCKED as v0.5-saas-hardening (Mill PASS, 2026-06-07).
+
 ## Portfolio Highlights (Capstone 3)
 
 - **Signed webhook delivery** — HMAC SHA-256 signing with a timestamp-prefixed payload and `X-ReliableFlow-Signature: sha256=...` header; signatures are verified in the mock receiver and in unit tests. Raw endpoint secrets are 64-char hex; read responses mask them as `rf_whsec_***`.
@@ -111,6 +120,6 @@ ReliableFlow will target retry-safe, idempotent webhook delivery — not true ex
 | 1 ✅ | Workspace + API-key auth, job create/list/detail API, idempotency, state machine, 45 tests |
 | 2 ✅ | Worker processing, retry/backoff, dead-letter queue — locked (v0.3-worker-retry), 80 tests. Caveats: mocked worker tests, live row-lock proof deferred to Capstone 6 |
 | 3 ✅ | Webhook endpoint CRUD, HMAC signed delivery, delivery/attempt inspection — locked (v0.4-webhook-delivery), 117 tests; final lock-gate passed (Aristotle PASS, 2026-06-06). Caveats: mocked/faked DB sessions and in-process ASGITransport; no live-DB/HTTP proof; no dispatcher poller; no exactly-once guarantee |
-| 4 | Idempotency hardening, scheduler service |
+| 4 ✅ | Idempotency race hardening (IntegrityError recovery against existing partial unique index), cross-workspace tenant isolation tests, API-key auth docs -- LOCKED (v0.5-saas-hardening, 2026-06-07); final independent lock-gate passed (Mill PASS, 2026-06-07) |
 | 5 | Observability, structured logs, metrics summary, debugging docs |
 | 6 | Docker Compose finalization, GitHub Actions CI, portfolio polish |
