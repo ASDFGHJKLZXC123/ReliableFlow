@@ -1,0 +1,31 @@
+[project]
+name = "reliableflow"
+version = "0.1.0"
+description = "Background job queue and webhook delivery platform"
+requires-python = ">=3.13"
+dependencies = [
+  "alembic",
+  "asyncpg",
+  "fastapi",
+  "httpx",
+  "pydantic-settings",
+  "redis",
+  "sqlalchemy",
+  "uvicorn",
+]
+
+[dependency-groups]
+dev = [
+  "httpx",
+  "pytest",
+  "pytest-asyncio",
+  "ruff",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+

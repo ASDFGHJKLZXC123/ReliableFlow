@@ -1,0 +1,55 @@
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://reliableflow:reliableflow_dev_password@postgres:5432/reliableflow
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      - postgres
+      - redis
+
+  worker:
+    build: .
+    command: python -m app.workers.main
+    environment:
+      DATABASE_URL: postgresql+asyncpg://reliableflow:reliableflow_dev_password@postgres:5432/reliableflow
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      - postgres
+      - redis
+
+  scheduler:
+    build: .
+    command: python -m app.scheduler.main
+    environment:
+      DATABASE_URL: postgresql+asyncpg://reliableflow:reliableflow_dev_password@postgres:5432/reliableflow
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      - postgres
+      - redis
+
+  mock-receiver:
+    build: ./mock_receiver
+    ports:
+      - "9000:9000"
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: reliableflow
+      POSTGRES_USER: reliableflow
+      POSTGRES_PASSWORD: reliableflow_dev_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - reliableflow_postgres_data:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+volumes:
+  reliableflow_postgres_data:
