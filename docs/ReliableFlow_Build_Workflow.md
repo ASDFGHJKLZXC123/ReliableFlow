@@ -476,14 +476,14 @@ Nightly cleanup job
 ```text
 POST /api/v1/schedules
 GET /api/v1/schedules
-PATCH /api/v1/schedules/{id}
-DELETE /api/v1/schedules/{id}
+PATCH /api/v1/schedules/{schedule_id}
+DELETE /api/v1/schedules/{schedule_id}
 
 GET /api/v1/dead-letter/jobs
-POST /api/v1/dead-letter/jobs/{id}/replay
+POST /api/v1/dead-letter/jobs/{job_id}/replay
 
 GET /api/v1/dead-letter/webhooks
-POST /api/v1/dead-letter/webhooks/{id}/replay
+POST /api/v1/dead-letter/webhooks/{delivery_id}/replay
 ```
 
 ## Tests to Add

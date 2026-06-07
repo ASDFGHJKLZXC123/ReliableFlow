@@ -11,7 +11,9 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base
 
 if TYPE_CHECKING:
+    from app.models.audit import AuditEvent
     from app.models.job import Job
+    from app.models.schedule import ScheduledJob
     from app.models.webhook import WebhookDelivery, WebhookEndpoint
 
 
@@ -27,6 +29,8 @@ class Workspace(Base):
     jobs: Mapped[list["Job"]] = relationship("Job", back_populates="workspace")
     webhook_endpoints: Mapped[list["WebhookEndpoint"]] = relationship("WebhookEndpoint", back_populates="workspace")
     webhook_deliveries: Mapped[list["WebhookDelivery"]] = relationship("WebhookDelivery", back_populates="workspace")
+    scheduled_jobs: Mapped[list["ScheduledJob"]] = relationship("ScheduledJob", back_populates="workspace")
+    audit_events: Mapped[list["AuditEvent"]] = relationship("AuditEvent", back_populates="workspace")
 
 
 class APIKey(Base):

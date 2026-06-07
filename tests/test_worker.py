@@ -77,10 +77,16 @@ class TestApplyTransition:
         with pytest.raises(InvalidTransitionError):
             apply_transition(job, JobStatus.running)
 
-    def test_dead_letter_has_no_exits(self):
+    def test_dead_letter_can_transition_to_pending_for_replay(self):
+        # Capstone 5: dead_letter -> pending is valid to support replay endpoint
+        job = _make_job(status=JobStatus.dead_letter)
+        apply_transition(job, JobStatus.pending)
+        assert job.status == JobStatus.pending
+
+    def test_dead_letter_cannot_transition_to_running(self):
         job = _make_job(status=JobStatus.dead_letter)
         with pytest.raises(InvalidTransitionError):
-            apply_transition(job, JobStatus.pending)
+            apply_transition(job, JobStatus.running)
 
     def test_running_to_succeeded(self):
         job = _make_job(status=JobStatus.running)

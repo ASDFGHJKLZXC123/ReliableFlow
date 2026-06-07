@@ -7,7 +7,7 @@ VALID_TRANSITIONS: dict[JobStatus, set[JobStatus]] = {
     },
     JobStatus.failed: {JobStatus.dead_letter, JobStatus.pending},
     JobStatus.succeeded: set(),
-    JobStatus.dead_letter: set(),
+    JobStatus.dead_letter: {JobStatus.pending},
     JobStatus.canceled: set(),
 }
 

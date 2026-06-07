@@ -2,7 +2,7 @@
 
 ReliableFlow is a planned backend platform for submitting background jobs, processing them asynchronously, delivering signed webhooks, retrying failures safely, inspecting delivery attempts, replaying dead-letter jobs, and monitoring queue health.
 
-**Current state -- Capstone 3 locked as v0.4-webhook-delivery (2026-06-06); Capstone 4 LOCKED as v0.5-saas-hardening (2026-06-07); final independent lock-gate passed (Mill PASS, 2026-06-07):** Capstone 0 is locked (FastAPI foundation, health endpoints, Alembic config, Docker Compose, tooling). Capstone 1 is locked (v0.2-job-api): `workspaces` and `api_keys` tables, SHA-256 API-key authentication (`X-Api-Key` header), `jobs` and `job_attempts` tables with `job_type`/`payload`/`idempotency_key`, `POST /api/v1/jobs`, `GET /api/v1/jobs` (with `?status=` filter), `GET /api/v1/jobs/{job_id}`, centralized job state transition service, functional seed and create_api_key scripts, and 45 tests. Capstone 2 is locked (v0.3-worker-retry): PostgreSQL row-lock job claiming (`SELECT … FOR UPDATE SKIP LOCKED`), four-step exponential backoff retry, dead-letter promotion, stuck-job recovery, graceful SIGTERM/SIGINT shutdown, and 35 new tests (80 total); final lock-gate passed (Halley PASS, 2026-06-06). Capstone 3 is locked (v0.4-webhook-delivery, 2026-06-06): webhook endpoint CRUD, HMAC SHA-256 signed delivery, delivery/attempt inspection routes, mock receiver HMAC verification, and 37 new tests (117 total); Revision/Portfolio reconciliation verified (Pasteur PASS, 2026-06-06); final independent lock-gate passed (Aristotle PASS, 2026-06-06). **Caveats:** the test suite uses mocked/faked DB sessions and in-process ASGITransport; no live-DB or live-HTTP integration test/proof — live `FOR UPDATE SKIP LOCKED` behavior is deferred to Capstone 6; migration DDL verified offline only; default job handlers are no-ops; recovery does not charge the attempt budget; no async dispatcher poller wired; deliveries are created/stored but not automatically dispatched; no replay/dead-letter re-queue endpoint; no exactly-once guarantee. Scheduling and observability are planned for later capstones.
+**Current state -- Capstone 5 LOCKED as v0.6-scheduler-replay (2026-06-07); final independent lock-gate passed (Franklin PASS):** Capstones 0–5 are locked. Capstone 5 adds: `scheduled_jobs` table and `ScheduledJob` model, schedule CRUD API (`POST/GET/PATCH/DELETE /api/v1/schedules`), scheduler poll loop (`app/scheduler/main.py`) with duplicate-run prevention via idempotency key (`schedule_id:scheduled_run_time`), dead-letter job replay (`GET /api/v1/dead-letter/jobs`, `POST /api/v1/dead-letter/jobs/{job_id}/replay`), dead-letter webhook replay (`GET /api/v1/dead-letter/webhooks`, `POST /api/v1/dead-letter/webhooks/{delivery_id}/replay`), `audit_events` table recording scheduler-create and replay actions, and migration `0004`. 171 tests pass. Verifier chain: Core Build -- Newton PASS; Proof Work -- Copernicus PASS; Pre-Revision Summary -- Wegener PASS; Revision Work -- Boyle PASS; Portfolio Work -- Socrates PASS; final independent lock-gate -- Franklin PASS. Release label `v0.6-scheduler-replay` is a documentation lock-boundary label only; no git tag was created. Lock-gate log: [docs/implementation-logs/capstone-5/2026-06-07-capstone-5-lock.md](docs/implementation-logs/capstone-5/2026-06-07-capstone-5-lock.md). Observability (request_id middleware, structured logs, metrics endpoint) remains Capstone 6. **Historical context -- Capstone 4 LOCKED as v0.5-saas-hardening (Mill PASS, 2026-06-07):** idempotency race hardening (IntegrityError recovery against existing partial unique index), cross-workspace tenant isolation tests (11 tests), API-key auth docs; 130 tests at that lock. **Historical context -- Capstone 3 locked as v0.4-webhook-delivery (Aristotle PASS, 2026-06-06):** webhook endpoint CRUD, HMAC SHA-256 signed delivery, delivery/attempt inspection routes, mock receiver HMAC verification; 117 tests at that lock. **Ongoing caveats (not resolved in Capstone 5):** test suite uses mocked/faked DB sessions and in-process ASGITransport; no live-DB or live-HTTP integration test/proof; `FOR UPDATE SKIP LOCKED` live concurrency proof deferred to Capstone 6; migration DDL verified offline only; default job handlers are no-ops; recovery does not charge the attempt budget; no async dispatcher poller wired; deliveries are created/stored but not automatically dispatched; no exactly-once guarantee; actor_id=None for replay audit events; scheduler IntegrityError race may retry next tick without advancing next_run_at.
 
 The full build plan is in [BUILDING_PLAN.md](BUILDING_PLAN.md). Capstone progress is tracked in [docs/capstone_status.md](docs/capstone_status.md).
 
@@ -17,14 +17,14 @@ The full build plan is in [BUILDING_PLAN.md](BUILDING_PLAN.md). Capstone progres
 | Testing | pytest, pytest-asyncio, concurrency and E2E tests |
 | DevOps | Docker Compose, GitHub Actions |
 
-## Running Local Checks (through Capstone 4)
+## Running Local Checks (through Capstone 5)
 
 **Option A — local dev with live DB (Postgres + Redis via Compose)**
 
 ```bash
 cp .env.example .env
 docker compose up -d postgres redis   # start backing services only
-uv run alembic upgrade head           # apply migrations through 0003
+uv run alembic upgrade head           # apply migrations through 0004
 uv run python -m scripts.seed         # create demo workspace + print API key
 make dev                               # run API on :8000 with hot-reload
 ```
@@ -33,7 +33,7 @@ make dev                               # run API on :8000 with hot-reload
 
 ```bash
 uv sync --group dev
-make test    # pytest -- 130 tests (Capstone 4 adds 13: 2 idempotency + 11 tenant isolation)
+make test    # pytest -- 171 tests
 make lint    # ruff check
 ```
 
@@ -41,13 +41,14 @@ make lint    # ruff check
 
 ```bash
 uv run alembic upgrade head --sql
-# Prints DDL for all tables through 0003: Capstone 2 columns (priority, run_after,
+# Prints DDL for all tables through 0004: Capstone 2 columns (priority, run_after,
 # attempt_count, max_attempts, locked_by, locked_until, last_error), indexes
-# (idx_jobs_ready, ix_jobs_locked_until), and Capstone 3 tables
-# (webhook_endpoints, webhook_deliveries, webhook_delivery_attempts)
+# (idx_jobs_ready, ix_jobs_locked_until), Capstone 3 tables
+# (webhook_endpoints, webhook_deliveries, webhook_delivery_attempts),
+# and Capstone 5 tables (scheduled_jobs, audit_events)
 ```
 
-> Note: `scheduler` is a placeholder service definition. The `worker` service is implemented and locked (Capstone 2, v0.3-worker-retry); it can be started with `python -m app.workers.main` against a live database.
+> Note: The `scheduler` service (`app/scheduler/main.py`) is implemented as of Capstone 5. The `worker` service is implemented and locked (Capstone 2, v0.3-worker-retry); it can be started with `python -m app.workers.main` against a live database.
 
 ## Next Steps
 
@@ -77,6 +78,17 @@ Core Build verified (Tesla PASS, fix iteration 2), Proof Work complete (McClinto
 - 37 new tests (117 total); mocked/faked DB sessions and in-process ASGITransport — no live-DB or live-HTTP integration test
 
 Caveats: no async dispatcher poller wired; deliveries stored but not dispatched automatically; no replay/dead-letter re-queue endpoint; migration DDL verified offline only.
+
+## Portfolio Highlights (Capstone 5)
+
+- **Schedule CRUD + `scheduled_jobs` model** -- `POST/GET/PATCH/DELETE /api/v1/schedules` with cron-expression validation, per-workspace tenant isolation, `ScheduledJob` ORM model, and Alembic migration `0004`. Schedules can be enabled/disabled and renamed without deletion; `next_run_at` is computed from the cron expression on creation.
+- **Scheduler poll loop with duplicate-run prevention** -- `app/scheduler/main.py` polls active schedules, computes the due-time window, and creates a `Job` row using the idempotency key `schedule_id:scheduled_run_time` (ISO-8601). The partial unique index on `(workspace_id, idempotency_key)` plus an application-layer pre-check prevent duplicate job creation on scheduler restart or race. An `IntegrityError` catch provides a second guard; on race, the schedule is retried on the next tick.
+- **Dead-letter job replay** -- `GET /api/v1/dead-letter/jobs` lists all `dead_letter`-status jobs for the workspace; `POST /api/v1/dead-letter/jobs/{job_id}/replay` transitions the job back to `pending`, resets `attempt_count` to 0, and writes an `audit_events` row (`event_type=dead_letter_job_replayed`). Returns 409 if the job is not in `dead_letter` status.
+- **Dead-letter webhook replay** -- `GET /api/v1/dead-letter/webhooks` lists dead-letter `WebhookDelivery` rows; `POST /api/v1/dead-letter/webhooks/{delivery_id}/replay` resets the delivery to `pending` with `attempt_count=0` and writes an audit event (`event_type=dead_letter_webhook_replayed`). Replay budget is fully restored; the delivery must be re-dispatched manually (no async poller in Capstone 5).
+- **`audit_events` table** -- records `scheduled_job_created` (actor_type=system), `dead_letter_job_replayed`, and `dead_letter_webhook_replayed` (actor_type=api_key) actions with `entity_type`, `entity_id`, `workspace_id`, and optional `metadata_json`.
+- **171 tests / 39 targeted Capstone 5 tests** -- 13 schedule CRUD, 14 dead-letter route, 12 scheduler service tests; all mocked; full suite at 171 passing.
+
+> **Honest caveats:** All tests use mocked/faked DB sessions and in-process ASGITransport; no live-DB or live-HTTP integration proof. Migration DDL verified offline only (`uv run alembic upgrade head --sql`). No async webhook dispatcher poller wired; replayed deliveries return to `pending` but are not auto-dispatched. `actor_id=None` for replay audit events (`require_workspace` yields `Workspace`, not `APIKey`; key UUID extraction deferred to Capstone 6). Scheduler `IntegrityError` race path does not advance `next_run_at` on conflict (rollback reverts the update); the schedule is retried on the next tick -- no exactly-once guarantee.
 
 ## Portfolio Highlights (Capstone 4)
 
@@ -121,5 +133,5 @@ ReliableFlow will target retry-safe, idempotent webhook delivery — not true ex
 | 2 ✅ | Worker processing, retry/backoff, dead-letter queue — locked (v0.3-worker-retry), 80 tests. Caveats: mocked worker tests, live row-lock proof deferred to Capstone 6 |
 | 3 ✅ | Webhook endpoint CRUD, HMAC signed delivery, delivery/attempt inspection — locked (v0.4-webhook-delivery), 117 tests; final lock-gate passed (Aristotle PASS, 2026-06-06). Caveats: mocked/faked DB sessions and in-process ASGITransport; no live-DB/HTTP proof; no dispatcher poller; no exactly-once guarantee |
 | 4 ✅ | Idempotency race hardening (IntegrityError recovery against existing partial unique index), cross-workspace tenant isolation tests, API-key auth docs -- LOCKED (v0.5-saas-hardening, 2026-06-07); final independent lock-gate passed (Mill PASS, 2026-06-07) |
-| 5 | Observability, structured logs, metrics summary, debugging docs |
-| 6 | Docker Compose finalization, GitHub Actions CI, portfolio polish |
+| 5 ✅ | Scheduler + dead-letter replay: scheduled_jobs table/model, schedule CRUD API, scheduler poll loop, duplicate prevention for scheduled runs, dead-letter job replay (GET /api/v1/dead-letter/jobs, POST /api/v1/dead-letter/jobs/{job_id}/replay), dead-letter webhook replay (GET /api/v1/dead-letter/webhooks, POST /api/v1/dead-letter/webhooks/{delivery_id}/replay), audit_events for replay and scheduler-create actions -- LOCKED (v0.6-scheduler-replay, 2026-06-07); final independent lock-gate passed (Franklin PASS); 171 tests; no git tag |
+| 6 | Observability (request_id middleware, structured JSON logs, metrics endpoint, debugging docs), Docker Compose finalization, GitHub Actions CI, portfolio polish |

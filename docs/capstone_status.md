@@ -7,8 +7,8 @@
 | 2 | Worker service, PostgreSQL row-lock job claiming, retry/backoff, dead-letter queue, stuck-job recovery, worker/retry unit tests | ✅ Complete / locked (v0.3-worker-retry) |
 | 3 | Webhook endpoint CRUD, signed webhook delivery (HMAC SHA-256), delivery attempt history, retryable vs. permanent failure logic, mock receiver HMAC verification, contract tests | ✅ Complete / locked (v0.4-webhook-delivery) — final lock-gate passed (Aristotle PASS, 2026-06-06) |
 | 4 | Idempotency race hardening (IntegrityError recovery against existing partial unique index, concurrency tests), explicit cross-workspace tenant isolation tests, API-key auth docs | ✅ Complete / locked (v0.5-saas-hardening, 2026-06-07) -- final independent lock-gate passed (Mill PASS, 2026-06-07) |
-| 5 | Request ID middleware, structured JSON logs, metrics summary endpoint, audit events, debugging writeups (`duplicate_webhook_delivery`, `stuck_job_recovery`, `tenant_isolation_bug`) | ⬜ Planned |
-| 6 | Dockerfile + Docker Compose finalization (all services), GitHub Actions CI (lint / test / Docker build), README badges, architecture diagram, demo script, portfolio polish | ⬜ Planned |
+| 5 | Scheduler + dead-letter replay: scheduled_jobs table/model, schedule CRUD API (POST/GET/PATCH/DELETE /api/v1/schedules), scheduler poll loop (app/scheduler/main.py), duplicate prevention via idempotency key (schedule_id + ':' + scheduled_run_time), dead-letter job replay (GET /api/v1/dead-letter/jobs + POST /api/v1/dead-letter/jobs/{job_id}/replay), dead-letter webhook replay (GET /api/v1/dead-letter/webhooks + POST /api/v1/dead-letter/webhooks/{delivery_id}/replay), audit_events table for replay and scheduler-create actions | ✅ Complete / locked (v0.6-scheduler-replay, 2026-06-07) -- final independent lock-gate passed (Franklin PASS, 2026-06-07); no git tag |
+| 6 | Observability (request_id middleware, structured JSON logs, GET /api/v1/metrics/summary, debugging writeups: duplicate_webhook_delivery / stuck_job_recovery / tenant_isolation_bug), Dockerfile + Docker Compose finalization (all services), GitHub Actions CI (lint / test / Docker build), README badges, architecture diagram, demo script, portfolio polish | ⬜ Planned |
 
 ---
 
@@ -409,3 +409,216 @@ No source, test, migration, config, pyproject, or uv.lock files were touched in 
 - `docs/implementation-logs/capstone-4/2026-06-07-claude-code-revision-work.md` (Revision Work)
 - `docs/implementation-logs/capstone-4/2026-06-07-claude-code-portfolio-work.md` (Portfolio Work)
 - `docs/implementation-logs/capstone-4/2026-06-07-capstone-4-lock.md` (Lock-gate documentation pass)
+
+---
+
+## Capstone 5 Core Build In-Progress Notes
+
+- Core Build date: 2026-06-07
+- Implementation log: `docs/implementation-logs/capstone-5/2026-06-07-claude-code-core-build.md`
+- Status: **Core Build complete -- independent verification PASS (Newton)**
+
+### Core Build test count
+
+171 total. Breakdown: 130 baseline (Capstone 4 lock) + 39 targeted new route/service tests (13 schedule-CRUD + 12 scheduler-service + 14 dead-letter) + 2 tests added to existing transition/worker files = 171. Net new Capstone 5 tests: 41.
+
+### Core Build command results
+
+| Command | Result |
+|---------|--------|
+| `git diff --check` | PASS -- exit 0 |
+| `make lint` | PASS -- All checks passed! |
+| `make test` | PASS -- 171 passed |
+| `uv lock --check` | PASS |
+| `uv run alembic heads` | PASS -- single head `0004` |
+| `uv run alembic upgrade head --sql` | PASS -- DDL for scheduled_jobs and audit_events |
+| import checks | PASS -- ScheduledJob, AuditEvent, schedule router, dead-letter router, scheduler service |
+
+### Core Build decisions
+
+- `dead_letter -> pending` added to VALID_TRANSITIONS (required for replay; pre-build incorrectly assumed it was already there).
+- Webhook replay resets attempt_count to 0 (full retry budget; continuing from exhausted count would risk immediate re-dead-lettering).
+- next_run_at computed from scheduled_run_time (not now()) to prevent drift; invariant tested.
+- actor_id=None for replay audit events (require_workspace returns Workspace, not APIKey; getting api_key UUID would require a new dependency -- deferred to Capstone 6 if needed).
+
+---
+
+## Capstone 5 Proof Work Notes
+
+- Proof Work date: 2026-06-07
+- Implementation log: `docs/implementation-logs/capstone-5/2026-06-07-claude-code-proof-work.md`
+- Demo flow script: `scripts/capstone5_demo_flow.sh`
+- Proof Work independent verification: Kuhn FAIL -- Claude fix iteration 1 -- Copernicus PASS (2026-06-07)
+- Pre-Revision Summary log: `docs/implementation-logs/capstone-5/2026-06-07-pre-revision-role-summary.md`
+  (Mendel FAIL -- Claude Code fix iteration 1 applied -- Kepler FAIL -- Claude Code fix iteration 2 applied -- Laplace FAIL -- Claude Code fix iteration 3 applied -- Wegener PASS)
+- Status: **Proof Work complete -- independent verification PASS (Copernicus) -- Pre-Revision Summary PASS (Wegener) -- Revision Work PASS (Boyle) -- Portfolio Work PASS (Socrates) -- final independent lock-gate PASS (Franklin) -- LOCKED v0.6-scheduler-replay** *(Proof Work was written 2026-06-07; status line reflects current verifier chain.)*
+
+### Proof Work command results
+
+| Command | Result |
+|---------|--------|
+| `git diff --check` | PASS -- exit 0 |
+| `make lint` | PASS -- `All checks passed!` |
+| `make test` | PASS -- 171 passed |
+| `uv lock --check` | PASS |
+| `uv run alembic heads` | PASS -- single head `0004` |
+| `uv run alembic upgrade head --sql` | PASS -- DDL for `scheduled_jobs` and `audit_events` |
+| `uv run pytest tests/test_schedules.py tests/test_dead_letter.py tests/test_scheduler_service.py -v` | PASS -- 39 passed |
+
+### Proof artifacts
+
+- `scripts/capstone5_demo_flow.sh` -- curl-based demo covering: health checks, schedule
+  CRUD (POST/GET/PATCH/DELETE), scheduler idempotency key format, dead-letter job replay,
+  dead-letter webhook replay, and audit_events DDL excerpt. Reads `RF_API_KEY` from env;
+  no secrets committed. Requires `docker compose up` for live sections.
+- 39 targeted unit/route tests (mocked) covering all Capstone 5 behaviors: schedule CRUD
+  (13), dead-letter routes (14), scheduler service (12).
+
+### Proof Work caveats
+
+- All tests use mocked sessions. No live-DB proof; migration DDL verified offline only.
+- Dead-letter and schedule endpoints not exercised against a live server in this pass.
+  The demo script provides the curl sequence; live execution requires `docker compose up`.
+- No async webhook dispatcher poller. Replayed deliveries return to `pending` but are
+  not auto-dispatched; deferred to Capstone 6.
+- actor_id=None for replay audit events; deferred to Capstone 6.
+- Scheduler IntegrityError race path does not advance `next_run_at` (rollback reverts);
+  re-processed on next tick. Safe but may miss one tick window on race.
+
+---
+
+## Capstone 5 Revision Work Notes
+
+- Revision Work date: 2026-06-07
+- Implementation log: `docs/implementation-logs/capstone-5/2026-06-07-claude-code-revision-work.md`
+- Status: **Revision Work complete -- independent verification PASS (Boyle) -- Portfolio Work PASS (Socrates) -- final independent lock-gate PASS (Franklin) -- LOCKED v0.6-scheduler-replay** *(Revision Work was written 2026-06-07; status line reflects current verifier chain.)*
+
+### What was inspected
+
+- README.md current-state line (stale: said "Core Build complete; pending independent verification")
+- README.md milestones table row 5 (stale: said "Core Build complete (171 tests), pending verification")
+- docs/capstone_status.md table row 5 (stale: said "pending re-verification -- Revision Work not started")
+- docs/implementation-logs/capstone-5/2026-06-07-pre-revision-role-summary.md (historical gate log -- not modified)
+- scripts/capstone5_demo_flow.sh (no issues found -- no change made)
+- All source, test, migration, schema, service, route, and config files (no correctness bugs found)
+
+### What was changed
+
+- `README.md` -- current-state line updated to reflect Newton PASS (Core Build), Copernicus PASS
+  (Proof Work), Wegener PASS (Pre-Revision Summary), Revision Work complete pending independent
+  verification, NOT locked. Added actor_id=None and scheduler IntegrityError race caveats to
+  ongoing caveats. Milestones table row 5 updated from "Core Build complete (171 tests), pending
+  verification" to "171 tests, Revision Work complete, pending independent verification, NOT locked".
+- `docs/capstone_status.md` -- table row 5 updated to reflect full verifier chain: Core Build PASS
+  (Newton), Proof Work PASS (Copernicus), Pre-Revision Summary PASS (Wegener), Revision Work
+  complete pending independent verification, NOT locked. Revision Work Notes section added (this
+  section).
+
+### What was deliberately not changed / deferred
+
+- No source, test, migration, schema, service, route, config, pyproject, or uv.lock files changed.
+- `scripts/capstone5_demo_flow.sh` -- no bugs found; cosmetic inconsistency (not all curl calls
+  print a command line) is a known caveat from Copernicus, deferred to Portfolio Work.
+- Pre-Revision Summary log -- preserved as historical gate record; not modified.
+- No Capstone 6 features introduced.
+
+### Revision Work command results
+
+| Command | Result |
+|---------|--------|
+| `git diff --check` | PASS -- exit 0 |
+| `make lint` | PASS -- All checks passed! |
+| `make test` | PASS -- 171 passed |
+| `uv lock --check` | PASS |
+| `uv run alembic heads` | PASS -- single head `0004` |
+| `uv run alembic upgrade head --sql` | PASS -- DDL for scheduled_jobs and audit_events |
+| `uv run pytest tests/test_schedules.py tests/test_dead_letter.py tests/test_scheduler_service.py -q` | PASS -- 39 passed |
+
+### Revision Work caveats
+
+- No source, test, migration, or config files changed in this pass (docs only).
+- All caveats from Proof Work remain in force: mocked sessions only, no live-DB proof, no
+  live HTTP proof, migration DDL verified offline only, no async dispatcher poller, actor_id=None
+  for replay audit events, scheduler IntegrityError race may miss one tick window, no
+  exactly-once guarantee.
+- Revision Work is complete. Independent verification gate (Boyle PASS) recorded.
+
+---
+
+## Capstone 5 Portfolio Work Notes
+
+- Portfolio Work date: 2026-06-07
+- Implementation log: `docs/implementation-logs/capstone-5/2026-06-07-claude-code-portfolio-work.md`
+- Status: **Portfolio Work complete -- independent verification PASS (Socrates) -- final independent lock-gate PASS (Franklin) -- LOCKED v0.6-scheduler-replay**
+
+### What was inspected
+
+- `docs/ReliableFlow_Build_Workflow.md` -- Portfolio Work section and Capstone 5 section
+- `README.md` -- current-state line, milestones table row 5, existing Portfolio Highlights sections
+- `docs/capstone_status.md` -- table row 5, Revision Work Notes section
+- `docs/implementation-logs/capstone-5/2026-06-07-claude-code-revision-work.md` -- historical gate record
+- `docs/implementation-logs/capstone-5/2026-06-07-claude-code-proof-work.md` -- historical gate record
+- `scripts/capstone5_demo_flow.sh` -- no changes made
+
+### What was changed
+
+- `README.md` -- current-state line updated to "Portfolio Work complete (2026-06-07); pending independent verification; NOT locked". Added new **Portfolio Highlights (Capstone 5)** section covering: schedule CRUD + `scheduled_jobs` model, scheduler poll loop and duplicate-prevention idempotency key (`schedule_id:scheduled_run_time`), dead-letter job replay routes, dead-letter webhook replay routes, `audit_events` for scheduler-create and replay actions, 171 tests / 39 targeted Capstone 5 tests, and honest caveats. Milestones table row 5 updated from "Revision Work complete" to "Portfolio Work complete, pending independent verification, NOT locked".
+- `docs/capstone_status.md` -- table row 5 status column updated to include "Revision Work PASS (Boyle) -- Portfolio Work complete, pending independent verification -- NOT locked". Portfolio Work Notes section added (this section).
+
+### What was deliberately not changed / deferred
+
+- No source, test, migration, schema, service, route, config, pyproject, or uv.lock files changed.
+- `scripts/capstone5_demo_flow.sh` -- cosmetic inconsistency (direct curl calls outside `run()` do not print a command line) remains; noted as known caveat; no behavior change made.
+- Historical revision/proof/pre-revision logs preserved intact; no status overwrite except the addendum already present in revision-work log.
+- No Capstone 6 features introduced (no request_id middleware, structured JSON logs, metrics endpoint, debugging docs, Docker Compose finalization, GitHub Actions CI, architecture diagram, live-DB proof, or actor_id population).
+- Not claiming Capstone 5 locked. Not creating git tags or commits.
+
+### Portfolio Work command results
+
+| Command | Result |
+|---------|--------|
+| `git diff --check` | PASS -- exit 0 |
+| `make lint` | PASS -- All checks passed! |
+| `make test` | PASS -- 171 passed |
+| `uv lock --check` | PASS -- lock file consistent |
+| `uv run alembic heads` | PASS -- single head `0004` |
+| `uv run pytest tests/test_schedules.py tests/test_dead_letter.py tests/test_scheduler_service.py -q` | PASS -- 39 passed |
+
+### Portfolio Work caveats
+
+- No source, test, migration, or config files changed in this pass (docs only).
+- All caveats from Revision Work and Proof Work remain in force: mocked sessions only, no live-DB proof, no live HTTP proof, migration DDL verified offline only, no async dispatcher poller, actor_id=None for replay audit events, scheduler IntegrityError race may miss one tick window, no exactly-once guarantee.
+- Portfolio Work complete. Independent verification passed (Socrates PASS); final independent lock-gate passed (Franklin PASS). Capstone 5 is LOCKED as v0.6-scheduler-replay.
+
+---
+
+## Capstone 5 Lock-Gate Notes
+
+- Lock-gate documentation pass: 2026-06-07
+- Lock-gate log: `docs/implementation-logs/capstone-5/2026-06-07-capstone-5-lock.md`
+- Final independent lock-gate verifier: Franklin PASS (2026-06-07)
+- Lock date: 2026-06-07
+- Status: **LOCKED -- v0.6-scheduler-replay**
+- Git tag: none created; release label is a documentation lock-boundary label only.
+
+### Final lock-gate command results (Franklin)
+
+| Command | Result |
+|---------|--------|
+| `git diff --cached --check` | PASS |
+| `git diff --check` | PASS |
+| `make lint` | PASS -- `All checks passed!` |
+| `make test` | PASS -- 171 passed |
+| `uv lock --check` | PASS |
+| `uv run alembic heads` | PASS -- single head `0004` |
+| `uv run alembic upgrade head --sql` | PASS -- offline SQL through `0004`, including `scheduled_jobs` and `audit_events` |
+| `uv run pytest tests/test_schedules.py tests/test_dead_letter.py tests/test_scheduler_service.py tests/test_transitions.py tests/test_worker.py -q` | PASS -- 77 passed |
+
+### Final lock-gate caveats
+
+- All tests use mocked/faked DB sessions and in-process ASGITransport; no live-DB or live-HTTP proof.
+- Migration DDL verified offline only.
+- No async webhook dispatcher poller; replayed deliveries return to `pending` but are not auto-dispatched.
+- `actor_id=None` for replay audit events; key UUID extraction deferred to Capstone 6.
+- Scheduler `IntegrityError` race path may retry on the next tick without advancing `next_run_at`; no exactly-once guarantee.
+- Observability remains Capstone 6.

@@ -25,15 +25,20 @@ def test_valid_transitions(from_s, to_s):
     (JobStatus.pending, JobStatus.dead_letter),
     (JobStatus.succeeded, JobStatus.pending),
     (JobStatus.succeeded, JobStatus.running),
-    (JobStatus.dead_letter, JobStatus.pending),
+    (JobStatus.dead_letter, JobStatus.running),
     (JobStatus.canceled, JobStatus.running),
 ])
 def test_invalid_transitions(from_s, to_s):
     assert is_valid_transition(from_s, to_s) is False
 
 
-def test_terminal_states_have_no_outgoing_transitions():
-    for status in (JobStatus.succeeded, JobStatus.dead_letter, JobStatus.canceled):
+def test_dead_letter_to_pending_is_valid_for_replay():
+    # Capstone 5: replay endpoint requires dead_letter -> pending
+    assert is_valid_transition(JobStatus.dead_letter, JobStatus.pending) is True
+
+
+def test_succeeded_and_canceled_have_no_outgoing_transitions():
+    for status in (JobStatus.succeeded, JobStatus.canceled):
         assert VALID_TRANSITIONS[status] == set()
 
 
