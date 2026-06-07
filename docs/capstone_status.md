@@ -4,7 +4,7 @@
 |---|---|---|
 | 0 | API foundation: FastAPI, health endpoints (`/health/live`, `/health/ready`), Postgres + Redis connectivity checks, Alembic skeleton, Docker Compose backing services, Makefile, `.env.example`, project tooling | ✅ Complete |
 | 1 | Workspace + API-key auth, `jobs` / `job_attempts` tables, job API (create / list / detail), idempotency, centralized job state machine, 45 tests, seed scripts, proof docs | ✅ Complete / locked (v0.2-job-api) |
-| 2 | Worker service, PostgreSQL row-lock job claiming, retry/backoff, dead-letter queue, stuck-job recovery, worker integration tests | ⬜ Planned |
+| 2 | Worker service, PostgreSQL row-lock job claiming, retry/backoff, dead-letter queue, stuck-job recovery, worker/retry unit tests | ✅ Complete / locked (v0.3-worker-retry) |
 | 3 | Webhook endpoint CRUD, signed webhook delivery (HMAC SHA-256), delivery attempt history, retryable vs. permanent failure logic, mock receiver HMAC verification, contract tests | ⬜ Planned |
 | 4 | Idempotency hardening (atomic duplicate check, concurrency tests), scheduler service (cron parsing, recurring job creation) | ⬜ Planned |
 | 5 | Request ID middleware, structured JSON logs, metrics summary endpoint, audit events, debugging writeups (`duplicate_webhook_delivery`, `stuck_job_recovery`, `tenant_isolation_bug`) | ⬜ Planned |
@@ -89,3 +89,58 @@
 
 ### Known remaining concern
 - No live-DB integration test. Migration DDL was verified offline via `alembic upgrade head --sql`. Constraint behavior (partial unique index, PostgreSQL enum type) is not confirmed against a live database until Capstone 2.
+
+---
+
+## Capstone 2 In-Progress Notes
+
+- Core Build date: 2026-06-06
+- Proof Work date: 2026-06-06
+- Revision Work date: 2026-06-06
+- Portfolio Work date: 2026-06-06
+- Lock date: 2026-06-06
+- Status: **LOCKED — v0.3-worker-retry**
+
+### Final lock-gate command results (Halley)
+
+| Command | Result |
+|---------|--------|
+| `make lint` | PASS |
+| `make test` | PASS — 80 passed |
+| `uv lock --check` | PASS |
+| `uv run alembic heads` | PASS — single head `0002` |
+| `uv run alembic upgrade head --sql` | PASS — offline DDL printed for all Capstone 2 columns and indexes |
+| import checks (retry / worker / transitions / job_status / workers.main) | PASS |
+
+### Core Build verifier command results (Dewey)
+
+| Command | Result |
+|---|---|
+| `make lint` | PASS |
+| `make test` | PASS — 80 passed |
+| `uv lock --check` | PASS |
+| `uv run alembic heads` | PASS — single head `0002` |
+| `uv run alembic upgrade head --sql` | PASS — offline DDL with new columns and indexes |
+| import checks (retry / worker / transitions / job_status / workers.main) | PASS |
+
+### What was implemented
+
+- `app/services/retry.py` — pure retry/backoff functions
+- `app/services/worker.py` — `claim_next_job`, `process_job_once`, `recover_stuck_jobs`, `WorkerConfig`
+- `app/workers/main.py` — async poll loop with SIGTERM/SIGINT graceful shutdown
+- `app/services/transitions.py` — added `running→pending`, `failed→pending`, `apply_transition`
+- `app/services/job_status.py` — re-exported new symbols
+- `app/models/job.py` — 7 new columns + `idx_jobs_ready` index
+- `alembic/versions/0002_capstone2_worker_retry.py` — migration chained from `0001`
+- `tests/test_retry.py` (14 tests), `tests/test_worker.py` (20 tests)
+
+### Known non-blocking caveats
+
+- No live-DB row-lock proof; `AsyncMock` sessions only. Deferred to Capstone 6.
+- **Offline migration SQL only.** Migration DDL verified via `alembic upgrade head --sql`; no live-DB migration was run. Constraint and index behavior against a running PostgreSQL instance is not confirmed until a live-DB test environment exists.
+- Recovery (`recover_stuck_jobs`) does not charge an attempt against `attempt_count`. Intentional per scope spec.
+- Default job handlers (`email.mock_send`, `report.generate`) are no-ops; real dispatch is future work.
+
+### Final lock-gate
+
+Final lock-gate complete — Halley PASS. Capstone 2 locked as v0.3-worker-retry on 2026-06-06.

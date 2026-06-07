@@ -37,6 +37,7 @@ async def create_job(
         job_type=body.job_type,
         payload=body.payload,
         idempotency_key=body.idempotency_key,
+        **({"run_after": body.run_after} if body.run_after is not None else {}),
     )
     db.add(job)
     await db.commit()

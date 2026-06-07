@@ -14,6 +14,7 @@ class JobCreate(BaseModel):
     job_type: str
     payload: dict[str, Any]
     idempotency_key: str | None = None
+    run_after: datetime | None = None
 
     @field_validator("idempotency_key")
     @classmethod
@@ -49,6 +50,7 @@ class JobRead(BaseModel):
     status: JobStatus
     payload: dict[str, Any] | None
     idempotency_key: str | None = None
+    run_after: datetime | None = None
     created_at: datetime
     updated_at: datetime
 

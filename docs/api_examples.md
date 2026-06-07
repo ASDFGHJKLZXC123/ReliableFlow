@@ -237,3 +237,86 @@ uv run alembic upgrade head --sql
 # Expected: CREATE TABLE statements for workspaces, api_keys, jobs, job_attempts printed to stdout
 # (Requires live DB only for actual apply; --sql is purely offline.)
 ```
+
+---
+
+## Capstone 2 — Worker Processing and Retry System
+
+Capstone 2 adds the worker service, retry/backoff logic, dead-letter promotion, and stuck-job recovery. No new HTTP endpoints are added in this capstone. All worker tests use `AsyncMock` fake database sessions (no live DB required). The migration DDL is verified offline with `--sql`.
+
+### Capstone 2 proof command sequence
+
+```bash
+# Lint
+make lint
+# Expected: All checks passed
+
+# Test suite (80 tests total — all mocked, no live DB)
+make test
+# Expected: 80 passed
+# Breakdown: 14 retry + 20 worker + 18 jobs + 16 transitions + 8 auth + 4 health = 80
+
+# Lock file consistency
+uv lock --check
+# Expected: exit 0
+
+# Single migration head (0002 chains from 0001)
+uv run alembic heads
+# Expected: 0002 (head)
+
+# Offline SQL — verifies DDL for new columns and indexes without a live DB
+uv run alembic upgrade head --sql
+# Expected: ALTER TABLE statements adding priority, run_after, attempt_count,
+#           max_attempts, locked_by, locked_until, last_error to jobs;
+#           worker_id to job_attempts; CREATE INDEX for idx_jobs_ready and
+#           ix_jobs_locked_until.
+```
+
+### Import checks
+
+```bash
+python -c "from app.services.retry import calculate_retry_delay_seconds, should_dead_letter; print('retry OK')"
+python -c "from app.services.worker import WorkerConfig, process_job_once, recover_stuck_jobs; print('worker OK')"
+python -c "from app.services.transitions import VALID_TRANSITIONS, apply_transition, InvalidTransitionError; print('transitions OK')"
+python -c "from app.services.job_status import is_valid_transition, apply_transition, InvalidTransitionError; print('job_status OK')"
+python -c "from app.workers.main import run_worker, is_shutdown_requested; print('worker entrypoint OK')"
+```
+
+### Worker/retry logic — high-level Python walkthrough
+
+The following illustrates what the worker does on each poll cycle. This is not a runnable snippet (it requires a real async DB session), but shows the call flow:
+
+```python
+from datetime import datetime, timezone
+from app.services.worker import WorkerConfig, claim_next_job, process_job_once, recover_stuck_jobs
+from app.services.retry import calculate_retry_delay_seconds, should_dead_letter, RETRY_DELAYS_SECONDS
+
+# Retry backoff ladder (seconds): attempt 1=30s, 2=120s, 3=300s, 4+=900s
+print(RETRY_DELAYS_SECONDS)  # (30, 120, 300, 900)
+
+# Dead-letter check: True when attempt_count >= max_attempts (default 5)
+print(should_dead_letter(5))   # True
+print(should_dead_letter(4))   # False
+
+# Delay for attempt 2 with 10s jitter
+print(calculate_retry_delay_seconds(2, jitter_seconds=10))  # 130
+
+# WorkerConfig holds identity and lock duration
+config = WorkerConfig(worker_id="w-1", lock_seconds=300, jitter_seconds=0)
+
+# process_job_once(db, config) — one poll cycle:
+#   1. claim_next_job: SELECT ... FOR UPDATE SKIP LOCKED LIMIT 1 (status=pending, run_after<=now)
+#   2. create JobAttempt row (status=running)
+#   3. dispatch to handler for job.job_type
+#   4a. success → job.status=succeeded, attempt.status=succeeded
+#   4b. failure, retryable → job.status=pending (rescheduled), attempt.status=failed
+#   4c. failure, max attempts reached → job.status=dead_letter, attempt.status=dead_letter
+#   5. clear locked_by/locked_until, commit
+
+# recover_stuck_jobs(db, now) — recovery pass:
+#   SELECT status=running AND locked_until < now FOR UPDATE SKIP LOCKED
+#   → reset to pending, clear lock fields, commit
+#   Returns count of recovered jobs.
+```
+
+> **Note:** Worker tests use `AsyncMock` to replace the SQLAlchemy async session. `FOR UPDATE SKIP LOCKED` behavior and real transaction semantics require a live PostgreSQL instance, which is deferred to Capstone 6.

@@ -345,3 +345,53 @@ async def test_idempotency_key_too_long_returns_422(authed_client):
         json={"job_type": "send_email", "payload": {"x": 1}, "idempotency_key": "a" * 256},
     )
     assert response.status_code == 422
+
+
+async def test_create_job_with_run_after_passes_to_job(authed_client, ws):
+    run_after_str = "2099-01-01T00:00:00Z"
+    created_jobs: list = []
+
+    import app.api.routes.jobs as jobs_module
+
+    original_job_cls = jobs_module.Job
+
+    def _capture_job(**kwargs):
+        j = original_job_cls(**kwargs)
+        created_jobs.append(j)
+        return j
+
+    def _populate_job(j):
+        if not getattr(j, "id", None):
+            j.id = uuid.uuid4()
+        if not getattr(j, "status", None):
+            j.status = "pending"
+        now = datetime.now(timezone.utc)
+        if not getattr(j, "created_at", None):
+            j.created_at = now
+        if not getattr(j, "updated_at", None):
+            j.updated_at = now
+
+    mock_db = AsyncMock()
+    mock_db.add = MagicMock()
+    mock_db.commit = AsyncMock()
+    mock_db.refresh = AsyncMock(side_effect=_populate_job)
+
+    jobs_module.Job = _capture_job
+
+    async def _fake_get_session():
+        yield mock_db
+
+    app.dependency_overrides[get_session] = _fake_get_session
+    try:
+        response = await authed_client.post(
+            "/api/v1/jobs",
+            json={"job_type": "send_email", "payload": {"to": "u@example.com"}, "run_after": run_after_str},
+        )
+    finally:
+        jobs_module.Job = original_job_cls
+        app.dependency_overrides.pop(get_session, None)
+
+    assert response.status_code == 201
+    assert len(created_jobs) == 1
+    assert created_jobs[0].run_after is not None
+    assert created_jobs[0].run_after.year == 2099
