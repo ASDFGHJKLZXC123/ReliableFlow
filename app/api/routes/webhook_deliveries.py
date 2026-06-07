@@ -10,7 +10,11 @@ from app.api.deps import require_workspace
 from app.db.session import get_session
 from app.models.webhook import WebhookDelivery, WebhookDeliveryAttempt
 from app.models.workspace import Workspace
-from app.schemas.webhook import WebhookDeliveryAttemptRead, WebhookDeliveryListRead, WebhookDeliveryRead
+from app.schemas.webhook import (
+    WebhookDeliveryAttemptRead,
+    WebhookDeliveryListRead,
+    WebhookDeliveryRead,
+)
 
 router = APIRouter(prefix="/api/v1/webhook-deliveries", tags=["webhook-deliveries"])
 
@@ -27,7 +31,9 @@ async def list_deliveries(
     if status is not None:
         filters.append(WebhookDelivery.status == status)
 
-    total = (await db.execute(select(func.count()).select_from(WebhookDelivery).where(*filters))).scalar_one()
+    total = (
+        await db.execute(select(func.count()).select_from(WebhookDelivery).where(*filters))
+    ).scalar_one()
     rows = list(
         (
             await db.execute(
@@ -37,9 +43,13 @@ async def list_deliveries(
                 .limit(limit)
                 .offset(offset)
             )
-        ).scalars().all()
+        )
+        .scalars()
+        .all()
     )
-    return WebhookDeliveryListRead(items=[WebhookDeliveryRead.model_validate(r) for r in rows], total=total)
+    return WebhookDeliveryListRead(
+        items=[WebhookDeliveryRead.model_validate(r) for r in rows], total=total
+    )
 
 
 @router.get("/{delivery_id}", response_model=WebhookDeliveryRead)
@@ -66,12 +76,16 @@ async def list_attempts(
                 .where(WebhookDeliveryAttempt.delivery_id == delivery_id)
                 .order_by(WebhookDeliveryAttempt.attempt_number)
             )
-        ).scalars().all()
+        )
+        .scalars()
+        .all()
     )
     return [WebhookDeliveryAttemptRead.model_validate(r) for r in rows]
 
 
-async def _get_or_404(delivery_id: uuid.UUID, workspace_id: uuid.UUID, db: AsyncSession) -> WebhookDelivery:
+async def _get_or_404(
+    delivery_id: uuid.UUID, workspace_id: uuid.UUID, db: AsyncSession
+) -> WebhookDelivery:
     result = await db.execute(
         select(WebhookDelivery).where(
             WebhookDelivery.id == delivery_id,
@@ -80,5 +94,7 @@ async def _get_or_404(delivery_id: uuid.UUID, workspace_id: uuid.UUID, db: Async
     )
     d = result.scalar_one_or_none()
     if d is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Webhook delivery not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Webhook delivery not found"
+        )
     return d

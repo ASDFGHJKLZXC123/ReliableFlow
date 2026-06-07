@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import random
 import time
 from datetime import datetime, timedelta, timezone
@@ -11,7 +12,10 @@ from typing import Literal
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.logging import log_event
 from app.models.webhook import WebhookDelivery, WebhookDeliveryAttempt
+
+logger = logging.getLogger(__name__)
 
 
 _PERMANENT_FAILURE_CODES = {400, 401, 403, 404}
@@ -22,6 +26,7 @@ DeliveryStatus = Literal["pending", "sending", "succeeded", "failed", "dead_lett
 
 def generate_hmac_secret() -> str:
     import secrets
+
     return secrets.token_hex(32)
 
 
@@ -88,6 +93,13 @@ async def deliver_webhook(delivery: WebhookDelivery, db: AsyncSession) -> None:
     await db.commit()
 
     attempt_number = delivery.attempt_count + 1
+    log_event(
+        logger,
+        "webhook_delivery_attempt_started",
+        delivery_id=str(delivery.id),
+        job_id=str(delivery.job_id) if delivery.job_id else None,
+        attempt_number=attempt_number,
+    )
     start_ms = int(time.monotonic() * 1000)
     response_status: int | None = None
     response_preview: str | None = None
@@ -121,13 +133,46 @@ async def deliver_webhook(delivery: WebhookDelivery, db: AsyncSession) -> None:
 
     delivery.attempt_count = attempt_number
 
+    _delivery_id = str(delivery.id)
+    _job_id = str(delivery.job_id) if delivery.job_id else None
+
     if outcome == "succeeded":
         delivery.status = "succeeded"
+        log_event(
+            logger,
+            "webhook_delivery_succeeded",
+            delivery_id=_delivery_id,
+            job_id=_job_id,
+            attempt_number=attempt_number,
+            latency_ms=latency_ms,
+            response_status=response_status,
+        )
     elif outcome == "failed":
         delivery.status = "failed"
+        log_event(
+            logger,
+            "webhook_delivery_failed",
+            level=logging.WARNING,
+            delivery_id=_delivery_id,
+            job_id=_job_id,
+            attempt_number=attempt_number,
+            latency_ms=latency_ms,
+            response_status=response_status,
+            error=error_msg,
+        )
     else:  # retry
         if delivery.attempt_count >= delivery.max_attempts:
             delivery.status = "dead_letter"
+            log_event(
+                logger,
+                "webhook_delivery_dead_lettered",
+                level=logging.WARNING,
+                delivery_id=_delivery_id,
+                job_id=_job_id,
+                attempt_number=attempt_number,
+                latency_ms=latency_ms,
+                error=error_msg,
+            )
         else:
             delivery.status = "pending"
             retry_after_secs: int | None = None
@@ -143,9 +188,20 @@ async def deliver_webhook(delivery: WebhookDelivery, db: AsyncSession) -> None:
                     except (ValueError, TypeError):
                         pass
             if retry_after_secs is not None:
-                delivery.next_attempt_at = datetime.now(timezone.utc) + timedelta(seconds=retry_after_secs)
+                delivery.next_attempt_at = datetime.now(timezone.utc) + timedelta(
+                    seconds=retry_after_secs
+                )
             else:
                 delivery.next_attempt_at = _next_attempt_at(delivery.attempt_count)
+            log_event(
+                logger,
+                "webhook_delivery_retry_scheduled",
+                delivery_id=_delivery_id,
+                job_id=_job_id,
+                attempt_number=attempt_number,
+                latency_ms=latency_ms,
+                error=error_msg,
+            )
 
     delivery.updated_at = datetime.now(timezone.utc)
     await db.commit()

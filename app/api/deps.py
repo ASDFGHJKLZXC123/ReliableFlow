@@ -7,6 +7,7 @@ from app.core.security import hash_api_key
 from app.db.session import get_session
 from app.models.workspace import APIKey, Workspace
 
+
 async def require_workspace(
     x_api_key: str | None = Header(default=None, alias="X-Api-Key"),
     db: AsyncSession = Depends(get_session),
@@ -18,9 +19,7 @@ async def require_workspace(
     key_hash = hash_api_key(raw_key)
 
     result = await db.execute(
-        select(APIKey)
-        .where(APIKey.key_hash == key_hash)
-        .options(selectinload(APIKey.workspace))
+        select(APIKey).where(APIKey.key_hash == key_hash).options(selectinload(APIKey.workspace))
     )
     api_key = result.scalar_one_or_none()
 
@@ -28,6 +27,8 @@ async def require_workspace(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API key")
 
     if api_key.is_revoked:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="API key has been revoked")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="API key has been revoked"
+        )
 
     return api_key.workspace

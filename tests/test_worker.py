@@ -1,4 +1,5 @@
-"""Worker and transition tests — no live DB."""
+"""Worker and transition tests -- no live DB."""
+
 from __future__ import annotations
 
 import uuid
@@ -24,6 +25,7 @@ def _patch_create_deliveries(request):
         return_value=[],
     ):
         yield
+
 
 NOW = datetime(2024, 6, 1, 10, 0, 0, tzinfo=timezone.utc)
 WORKER_ID = "worker-test-1"
@@ -277,6 +279,80 @@ class TestRecoverStuckJobs:
 
         assert count == 0
 
+    async def test_expired_lock_recovery_resets_all_fields(self):
+        """Jobs whose locked_until is in the past are reset to pending with lock cleared."""
+        expired = _make_job(
+            status=JobStatus.running,
+            locked_by="worker-dead",
+            locked_until=NOW - timedelta(seconds=600),
+            attempt_count=2,
+        )
+        db = _make_db(scalars_result=[expired])
+
+        count = await recover_stuck_jobs(db, NOW)
+
+        assert count == 1
+        assert expired.status == JobStatus.pending
+        assert expired.locked_by is None
+        assert expired.locked_until is None
+        # attempt_count is preserved (not reset); retries continue from where left off
+        assert expired.attempt_count == 2
+
+
+# ---------------------------------------------------------------------------
+# FOR UPDATE SKIP LOCKED proof
+# ---------------------------------------------------------------------------
+
+
+class TestClaimNextJobSkipLocked:
+    async def test_query_uses_skip_locked(self):
+        """claim_next_job must use WITH FOR UPDATE SKIP LOCKED so two concurrent
+        workers can never receive the same job from the database layer."""
+        captured_queries: list = []
+
+        db = AsyncMock()
+        result = MagicMock()
+        result.scalar_one_or_none.return_value = None
+
+        async def _capture(stmt):
+            captured_queries.append(stmt)
+            return result
+
+        db.execute = _capture
+        db.flush = AsyncMock()
+
+        config = WorkerConfig(worker_id=WORKER_ID, lock_seconds=300)
+        await claim_next_job(db, config, NOW)
+
+        assert len(captured_queries) == 1
+        from sqlalchemy.dialects import postgresql
+
+        compiled = str(
+            captured_queries[0].compile(
+                dialect=postgresql.dialect(),
+                compile_kwargs={"literal_binds": True},
+            )
+        )
+        assert "FOR UPDATE" in compiled.upper()
+        assert "SKIP LOCKED" in compiled.upper()
+
+    async def test_claimed_job_not_returned_to_second_caller(self):
+        """Once a job is claimed (status=running), a second call with a mock that
+        returns None (simulating SKIP LOCKED exclusion) gets no job."""
+        job = _make_job(status=JobStatus.pending, attempt_count=0)
+        config = WorkerConfig(worker_id=WORKER_ID, lock_seconds=300)
+
+        # First worker claims the job
+        db1 = _make_db(scalar_result=job)
+        first = await claim_next_job(db1, config, NOW)
+        assert first is job
+        assert job.status == JobStatus.running
+
+        # Second worker path: DB returns None (SKIP LOCKED excluded the locked row)
+        db2 = _make_db(scalar_result=None)
+        second = await claim_next_job(db2, WorkerConfig(worker_id="worker-2"), NOW)
+        assert second is None
+
 
 # ---------------------------------------------------------------------------
 # Structured log field tests
@@ -292,6 +368,7 @@ class TestStructuredLogFields:
             pass
 
         import logging
+
         with caplog.at_level(logging.INFO, logger="app.services.worker"):
             await process_job_once(
                 db,
@@ -317,6 +394,7 @@ class TestStructuredLogFields:
             pass
 
         import logging
+
         with caplog.at_level(logging.INFO, logger="app.services.worker"):
             await process_job_once(
                 db,
@@ -330,6 +408,27 @@ class TestStructuredLogFields:
         assert succeeded.status == "succeeded"
         assert isinstance(succeeded.duration_ms, int)
 
+    async def test_job_claimed_log_job_id_matches_job(self, caplog):
+        job = _make_job(status=JobStatus.pending, attempt_count=0)
+        db = _make_db(scalar_result=job)
+
+        async def ok_handler(j):
+            pass
+
+        import logging
+
+        with caplog.at_level(logging.INFO, logger="app.services.worker"):
+            await process_job_once(
+                db,
+                WorkerConfig(worker_id=WORKER_ID),
+                handlers={"email.mock_send": ok_handler},
+                now_fn=lambda: NOW,
+            )
+
+        claimed = next((r for r in caplog.records if r.getMessage() == "job_claimed"), None)
+        assert claimed is not None
+        assert claimed.job_id == str(job.id)
+
     async def test_job_recovered_log_includes_required_fields(self, caplog):
         stuck = _make_job(
             status=JobStatus.running,
@@ -340,6 +439,7 @@ class TestStructuredLogFields:
         db = _make_db(scalars_result=[stuck])
 
         import logging
+
         with caplog.at_level(logging.WARNING, logger="app.services.worker"):
             await recover_stuck_jobs(db, NOW)
 
@@ -363,6 +463,7 @@ class TestShutdownFlag:
 
     def test_request_shutdown_sets_flag(self):
         import app.workers.main as worker_main
+
         original = worker_main._shutdown
         try:
             worker_main._shutdown = False

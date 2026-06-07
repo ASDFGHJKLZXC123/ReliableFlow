@@ -52,7 +52,9 @@ def _endpoint(workspace_id: uuid.UUID, raw_secret: str = "testsecret") -> Simple
     )
 
 
-def _delivery(workspace_id: uuid.UUID, endpoint_id: uuid.UUID, job_id: uuid.UUID) -> SimpleNamespace:
+def _delivery(
+    workspace_id: uuid.UUID, endpoint_id: uuid.UUID, job_id: uuid.UUID
+) -> SimpleNamespace:
     now = datetime.now(timezone.utc)
     return SimpleNamespace(
         id=uuid.uuid4(),
@@ -156,6 +158,7 @@ async def test_create_endpoint_returns_raw_secret(authed_client, ws):
         yield mock_db
 
     import app.api.routes.webhook_endpoints as ep_module
+
     orig = ep_module.WebhookEndpoint
     ep_module.WebhookEndpoint = lambda **kwargs: ep
     app.dependency_overrides[get_session] = _fake_session
@@ -605,8 +608,11 @@ async def test_mock_receiver_valid_signature():
 
     with patch.dict("os.environ", {"MOCK_RECEIVER_SECRET": secret}):
         import mock_receiver.app as recv_module
+
         recv_module._SECRET = secret
-        async with AsyncClient(transport=ASGITransport(app=receiver_app), base_url="http://test") as c:
+        async with AsyncClient(
+            transport=ASGITransport(app=receiver_app), base_url="http://test"
+        ) as c:
             resp = await c.post(
                 "/webhooks/job.succeeded",
                 content=body,
@@ -654,11 +660,14 @@ async def test_process_job_once_success_creates_delivery():
     mock_db.flush = AsyncMock()
     mock_db.commit = AsyncMock()
 
-    with patch("app.services.worker.claim_next_job", return_value=mock_job), \
-         patch("app.services.worker.JobAttempt", return_value=mock_attempt), \
-         patch("app.services.worker.apply_transition"), \
-         patch("app.services.worker.create_deliveries_for_job", new_callable=AsyncMock) as mock_create:
-
+    with (
+        patch("app.services.worker.claim_next_job", return_value=mock_job),
+        patch("app.services.worker.JobAttempt", return_value=mock_attempt),
+        patch("app.services.worker.apply_transition"),
+        patch(
+            "app.services.worker.create_deliveries_for_job", new_callable=AsyncMock
+        ) as mock_create,
+    ):
         mock_create.return_value = []
         result = await process_job_once(mock_db, config)
 
@@ -699,10 +708,10 @@ async def test_create_deliveries_filters_by_active_workspace_and_event():
         ep.id = uuid.uuid4()
         return ep
 
-    ep_match = _ep(ws_id, True, ["job.succeeded"])        # should get delivery
-    _ep(ws_id, False, ["job.succeeded"])                   # filtered: inactive at DB level
-    ep_wrong_event = _ep(ws_id, True, ["job.failed"])      # filtered: event mismatch in Python
-    _ep(other_ws_id, True, ["job.succeeded"])              # not returned by query (different workspace)
+    ep_match = _ep(ws_id, True, ["job.succeeded"])  # should get delivery
+    _ep(ws_id, False, ["job.succeeded"])  # filtered: inactive at DB level
+    ep_wrong_event = _ep(ws_id, True, ["job.failed"])  # filtered: event mismatch in Python
+    _ep(other_ws_id, True, ["job.succeeded"])  # not returned by query (different workspace)
 
     mock_db = AsyncMock()
     mock_result = MagicMock()
@@ -850,9 +859,152 @@ async def test_deliver_webhook_records_attempt_fields():
     att = captured_attempts[0]
     assert att.request_body_hash == expected_hash
     assert att.response_status_code == 200
-    assert len(att.response_body_preview) == 500   # capped at 500
+    assert len(att.response_body_preview) == 500  # capped at 500
     assert "Content-Type" in att.request_headers_json
     assert "X-ReliableFlow-Event" in att.request_headers_json
+
+
+# ---------------------------------------------------------------------------
+# Delivery log-field observability tests
+# ---------------------------------------------------------------------------
+
+
+def _make_delivery_and_endpoint():
+    ep_id = uuid.uuid4()
+    job_id = uuid.uuid4()
+    now = datetime.now(timezone.utc)
+
+    endpoint = MagicMock()
+    endpoint.id = ep_id
+    endpoint.url = "https://example.com/hook"
+    endpoint.secret = "testsecret"
+    endpoint.timeout_seconds = 10
+
+    delivery = MagicMock()
+    delivery.id = uuid.uuid4()
+    delivery.endpoint_id = ep_id
+    delivery.job_id = job_id
+    delivery.event_type = "job.succeeded"
+    delivery.payload_json = {"job_id": str(job_id), "secret": "should-never-appear"}
+    delivery.attempt_count = 0
+    delivery.max_attempts = 5
+    delivery.status = "pending"
+    delivery.next_attempt_at = now
+    delivery.updated_at = now
+
+    mock_db = AsyncMock()
+    ep_result = MagicMock()
+    ep_result.scalar_one.return_value = endpoint
+    mock_db.execute = AsyncMock(return_value=ep_result)
+    mock_db.add = MagicMock()
+    mock_db.commit = AsyncMock()
+
+    return delivery, mock_db
+
+
+async def test_deliver_webhook_logs_delivery_id_and_job_id(caplog):
+    """deliver_webhook emits delivery_id and job_id in structured log fields."""
+    import logging
+    from app.services.webhook_delivery_service import deliver_webhook
+
+    delivery, mock_db = _make_delivery_and_endpoint()
+    mock_response = MagicMock()
+    mock_response.status_code = 200
+    mock_response.text = "OK"
+
+    with patch("httpx.AsyncClient") as mock_client_cls:
+        mock_client = AsyncMock()
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+        mock_client.post = AsyncMock(return_value=mock_response)
+        mock_client_cls.return_value = mock_client
+
+        with caplog.at_level(logging.INFO, logger="app.services.webhook_delivery_service"):
+            await deliver_webhook(delivery, mock_db)
+
+    succeeded = next(
+        (r for r in caplog.records if r.getMessage() == "webhook_delivery_succeeded"), None
+    )
+    assert succeeded is not None
+    assert succeeded.delivery_id == str(delivery.id)
+    assert succeeded.job_id == str(delivery.job_id)
+
+
+async def test_deliver_webhook_logs_no_payload_body_secret(caplog):
+    """deliver_webhook log records must not contain payload, body, or secret fields."""
+    import logging
+    from app.services.webhook_delivery_service import deliver_webhook
+
+    delivery, mock_db = _make_delivery_and_endpoint()
+    mock_response = MagicMock()
+    mock_response.status_code = 200
+    mock_response.text = "OK"
+
+    with patch("httpx.AsyncClient") as mock_client_cls:
+        mock_client = AsyncMock()
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+        mock_client.post = AsyncMock(return_value=mock_response)
+        mock_client_cls.return_value = mock_client
+
+        with caplog.at_level(logging.INFO, logger="app.services.webhook_delivery_service"):
+            await deliver_webhook(delivery, mock_db)
+
+    for record in caplog.records:
+        assert not hasattr(record, "payload"), "log record must not expose payload"
+        assert not hasattr(record, "body"), "log record must not expose body"
+        assert not hasattr(record, "secret"), "log record must not expose secret"
+
+
+async def test_webhook_timeout_retry():
+    """httpx.TimeoutException during delivery → status stays pending (retry), error recorded."""
+    import httpx as _httpx
+    from app.services.webhook_delivery_service import deliver_webhook
+
+    ep_id = uuid.uuid4()
+    now = datetime.now(timezone.utc)
+
+    endpoint = MagicMock()
+    endpoint.id = ep_id
+    endpoint.url = "https://example.com/hook"
+    endpoint.secret = "s"
+    endpoint.timeout_seconds = 5
+
+    delivery = MagicMock()
+    delivery.id = uuid.uuid4()
+    delivery.endpoint_id = ep_id
+    delivery.job_id = uuid.uuid4()
+    delivery.event_type = "job.succeeded"
+    delivery.payload_json = {"x": 1}
+    delivery.attempt_count = 0
+    delivery.max_attempts = 5
+    delivery.status = "pending"
+    delivery.next_attempt_at = now
+    delivery.updated_at = now
+
+    mock_db = AsyncMock()
+    ep_result = MagicMock()
+    ep_result.scalar_one.return_value = endpoint
+    mock_db.execute = AsyncMock(return_value=ep_result)
+    captured_attempts: list = []
+    mock_db.add = MagicMock(side_effect=lambda obj: captured_attempts.append(obj))
+    mock_db.commit = AsyncMock()
+
+    with patch("httpx.AsyncClient") as mock_client_cls:
+        mock_client = AsyncMock()
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+        mock_client.post = AsyncMock(side_effect=_httpx.TimeoutException("timed out"))
+        mock_client_cls.return_value = mock_client
+
+        await deliver_webhook(delivery, mock_db)
+
+    assert delivery.status == "pending", "timeout must keep delivery in pending (retry)"
+    assert delivery.attempt_count == 1
+    assert len(captured_attempts) == 1
+    att = captured_attempts[0]
+    assert att.error_message is not None
+    assert att.response_status_code is None
 
 
 async def test_mock_receiver_invalid_signature():
@@ -864,8 +1016,11 @@ async def test_mock_receiver_invalid_signature():
 
     with patch.dict("os.environ", {"MOCK_RECEIVER_SECRET": secret}):
         import mock_receiver.app as recv_module
+
         recv_module._SECRET = secret
-        async with AsyncClient(transport=ASGITransport(app=receiver_app), base_url="http://test") as c:
+        async with AsyncClient(
+            transport=ASGITransport(app=receiver_app), base_url="http://test"
+        ) as c:
             resp = await c.post(
                 "/webhooks/job.succeeded",
                 content=body,

@@ -62,6 +62,7 @@ class WebhookEndpointRead(BaseModel):
 
 class WebhookEndpointCreated(WebhookEndpointRead):
     """Returned only on creation; includes raw secret."""
+
     pass
 
 

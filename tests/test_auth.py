@@ -13,6 +13,7 @@ from app.main import app
 
 # --- unit tests for security helpers ---
 
+
 def test_generate_api_key_has_prefix():
     raw_key, key_hash = generate_api_key()
     assert raw_key.startswith("rfk_")
@@ -35,6 +36,7 @@ def test_verify_api_key_invalid():
 
 
 # --- integration-style auth tests against the FastAPI app ---
+
 
 def _make_mock_api_key(raw_key: str, is_revoked: bool = False) -> MagicMock:
     ws = MagicMock()
@@ -84,7 +86,9 @@ async def test_invalid_api_key_returns_401(client):
     try:
         response = await client.get(
             "/api/v1/jobs",
-            headers={"X-Api-Key": "rfk_notarealkey12345678901234567890123456789012345678901234567890"},
+            headers={
+                "X-Api-Key": "rfk_notarealkey12345678901234567890123456789012345678901234567890"
+            },
         )
     finally:
         app.dependency_overrides.pop(get_session, None)

@@ -8,7 +8,7 @@
 | 3 | Webhook endpoint CRUD, signed webhook delivery (HMAC SHA-256), delivery attempt history, retryable vs. permanent failure logic, mock receiver HMAC verification, contract tests | ✅ Complete / locked (v0.4-webhook-delivery) — final lock-gate passed (Aristotle PASS, 2026-06-06) |
 | 4 | Idempotency race hardening (IntegrityError recovery against existing partial unique index, concurrency tests), explicit cross-workspace tenant isolation tests, API-key auth docs | ✅ Complete / locked (v0.5-saas-hardening, 2026-06-07) -- final independent lock-gate passed (Mill PASS, 2026-06-07) |
 | 5 | Scheduler + dead-letter replay: scheduled_jobs table/model, schedule CRUD API (POST/GET/PATCH/DELETE /api/v1/schedules), scheduler poll loop (app/scheduler/main.py), duplicate prevention via idempotency key (schedule_id + ':' + scheduled_run_time), dead-letter job replay (GET /api/v1/dead-letter/jobs + POST /api/v1/dead-letter/jobs/{job_id}/replay), dead-letter webhook replay (GET /api/v1/dead-letter/webhooks + POST /api/v1/dead-letter/webhooks/{delivery_id}/replay), audit_events table for replay and scheduler-create actions | ✅ Complete / locked (v0.6-scheduler-replay, 2026-06-07) -- final independent lock-gate passed (Franklin PASS, 2026-06-07); no git tag |
-| 6 | Observability (request_id middleware, structured JSON logs, GET /api/v1/metrics/summary, debugging writeups: duplicate_webhook_delivery / stuck_job_recovery / tenant_isolation_bug), Dockerfile + Docker Compose finalization (all services), GitHub Actions CI (lint / test / Docker build), README badges, architecture diagram, demo script, portfolio polish | ⬜ Planned |
+| 6 | Observability (request_id middleware, structured JSON logs, GET /api/v1/metrics/summary, debugging writeups: duplicate-webhook-delivery / stuck-running-job / tenant-isolation-bug), Dockerfile finalization (single-stage, python:3.13-slim), Docker Compose finalization (all services, env-configurable ports), GitHub Actions CI (three jobs: test -- lint, format-check, migrations, test+coverage, upload coverage; migration-check; docker-build), observability proof tests | ✅ Complete / locked (v0.7-production-ready-backend, 2026-06-07) -- final independent lock-gate re-verification passed (Helmholtz PASS); 204 tests; 91% coverage; no git tag. Caveats: no live SKIP LOCKED concurrency proof; tests mocked/faked/in-process; live Compose smoke covers health only; no async dispatcher; no exactly-once guarantee; Dockerfile single-stage/root user; actor_id=None; no GitHub Actions run |
 
 ---
 
@@ -622,3 +622,321 @@ No source, test, migration, config, pyproject, or uv.lock files were touched in 
 - `actor_id=None` for replay audit events; key UUID extraction deferred to Capstone 6.
 - Scheduler `IntegrityError` race path may retry on the next tick without advancing `next_run_at`; no exactly-once guarantee.
 - Observability remains Capstone 6.
+
+---
+
+## Capstone 6 Proof Work Notes
+
+- Core Build date: 2026-06-07
+- Core Build independent verification: Noether PASS
+- Proof Work date: 2026-06-07
+- Proof Work log: `docs/implementation-logs/capstone-6/2026-06-07-claude-code-proof-work.md`
+- Proof Work independent verification: Hilbert PASS (2026-06-07)
+- Pre-Revision Summary log: `docs/implementation-logs/capstone-6/2026-06-07-pre-revision-role-summary.md`
+- Status: **Proof Work PASS (Hilbert); Revision Work re-verified PASS (Euclid); Portfolio Work PASS (Volta, after Bohr/Darwin fixes); lock-gate candidate docs/checks complete; final independent lock-gate pending; NOT locked**
+
+### Proof Work additions (full slice)
+
+1. **Worker SKIP LOCKED proof** -- `test_query_uses_skip_locked` compiles the claim query with
+   `postgresql.dialect()` so `FOR UPDATE SKIP LOCKED` appears in the compiled SQL string.
+2. **Expired lock recovery strengthening** -- `test_expired_lock_recovery_resets_all_fields`
+   asserts `recover_stuck_jobs` resets `locked_by`, `locked_until`, and `status` to `pending`.
+3. **Broader tenant isolation coverage** -- `tests/test_tenant_isolation.py` extended with
+   schedule and dead-letter route isolation tests (16 tests total, up from 11 at Capstone 4 lock).
+4. **E2E worker-to-delivery-enqueue proof** -- `tests/test_e2e_flow.py` (2 tests): proves that
+   `process_job_once` calls `create_deliveries_for_job` with correct args on success, and does
+   not create a job.succeeded delivery on failure. Dispatching (`deliver_webhook`) is a
+   separate async step covered by `tests/test_webhooks.py`.
+5. **Observability proof tests** -- `tests/test_metrics.py` (5 tests) and
+   `tests/test_request_id.py` (5 tests) written in Core Build and already passing.
+
+### Proof Work command results
+
+| Command | Result |
+|---------|--------|
+| `git diff --check` | PASS -- exit 0 |
+| `make format-check` | PASS -- 70 files already formatted |
+| `make lint` | PASS -- All checks passed! |
+| `uv lock --check` | PASS |
+| `uv run alembic heads` | PASS -- single head 0004 |
+| `docker compose config` | PASS |
+| `uv run pytest tests/test_worker.py tests/test_webhooks.py tests/test_tenant_isolation.py tests/test_e2e_flow.py -q` | PASS -- 83 passed |
+| `uv run pytest --tb=no -q` | PASS -- 204 passed |
+| `make coverage` | PASS -- 204 passed / 91% |
+
+### Proof Work caveats
+
+- No live-DB concurrency proof; `FOR UPDATE SKIP LOCKED` behavior against a live PostgreSQL
+  instance remains deferred.
+- `deliver_webhook` dispatch not covered in `test_e2e_flow.py`; covered by `tests/test_webhooks.py`.
+- All tests use mocked DB sessions and in-process ASGITransport; no live-DB or live-HTTP proof.
+
+---
+
+## Capstone 6 Revision Work Notes
+
+- Revision Work date: 2026-06-07
+- Implementation log: `docs/implementation-logs/capstone-6/2026-06-07-claude-code-revision-work.md`
+- Status: **Revision Work complete -- fix iteration 1 applied (2026-06-07) -- Euclid re-verification PASS (2026-06-07); NOT locked**
+
+### What was corrected (original Revision Work pass)
+
+- `docs/implementation-logs/capstone-6/2026-06-07-pre-revision-role-summary.md` -- corrected the
+  inaccurate phrase "204 passed (no net change; Proof Work added targeted coverage within the
+  existing test files)". Accurate statement: Proof Work brought the full suite from 193 (Core
+  Build) to 204 by adding `tests/test_e2e_flow.py` (new file), new tests in `tests/test_worker.py`,
+  and 5 additional tenant isolation tests. Historical status preserved; only the test-count
+  description corrected.
+- `docs/capstone_status.md` -- added this Capstone 6 Revision Work Notes section.
+- `README.md` -- four changes: current-state line updated (verifier chain, NOT locked status);
+  "204 tests (Proof Work)" bullet in Portfolio Highlights updated; milestones row 6 updated;
+  section heading updated from "Running Local Checks (through Capstone 5)" to
+  "Running Local Checks (Capstone 6 Proof Work / current state)".
+
+### Fix iteration 1 corrections (2026-06-07, Nietzsche findings)
+
+- `README.md` Portfolio Highlights (Capstone 6) "204 tests" bullet: corrected from "11 additional
+  tests beyond the Capstone 5 lock baseline" (false; 204-171=33) to "11 additional tests beyond
+  Core Build baseline (171 at C5 lock -> 193 at Core Build -> 204 at Proof Work)".
+- `docs/implementation-logs/capstone-6/2026-06-07-claude-code-revision-work.md`: updated to
+  document all four README changes from the Revision Work pass (not only the heading change), and
+  to record fix iteration 1.
+- `docs/capstone_status.md` Revision Work Notes: updated to reflect fix iteration 1 and pending
+  re-verification status (this section).
+
+### Revision Work command results
+
+| Command | Result |
+|---------|--------|
+| `git diff --check` | PASS -- exit 0 |
+| `make format-check` | PASS -- 70 files already formatted |
+| `make lint` | PASS -- All checks passed! |
+| `make test` | PASS -- 204 passed |
+
+### Revision Work caveats
+
+- No source, test, migration, schema, service, route, config, pyproject, or uv.lock files changed.
+- All caveats from Proof Work remain in force: mocked sessions only, no live-DB proof, migration
+  DDL verified offline only, no async dispatcher poller, actor_id=None for replay audit events.
+- Fix iteration 1 applied (2026-06-07). Euclid re-verification PASS (2026-06-07). Capstone 6 is NOT locked.
+
+---
+
+## Capstone 6 Portfolio Work Notes
+
+- Portfolio Work date: 2026-06-07
+- Implementation log: `docs/implementation-logs/capstone-6/2026-06-07-claude-code-portfolio-work.md`
+- Status: **Portfolio Work PASS (Volta) after fix iterations 1 and 2; lock-gate candidate docs/checks complete; final independent lock-gate pending; NOT locked**
+
+### What was changed
+
+- `docs/architecture.md` -- full rewrite to reflect Capstone 6 state: Mermaid system diagram,
+  component table covering request-id middleware, structured JSON logging, metrics endpoint,
+  dead-letter replay routes, scheduler, audit events, Docker Compose, CI; updated API endpoint
+  table (all 23 routes); honest known-limitations section at the bottom.
+- `scripts/capstone6_demo_flow.sh` -- new file; curl-based walkthrough covering health checks
+  (live), X-Request-ID echo (live), metrics summary (live), job creation + re-check metrics
+  (live), structured JSON logging explanation (offline), Docker Compose service map (offline),
+  CI pipeline explanation (offline), and honest caveats. Reads `RF_API_KEY` from env; no
+  secrets committed. Syntax validated with `bash -n`.
+- `docs/portfolio_resume_bullets.md` -- new file; nine concise resume bullets covering all
+  Capstone 1-6 features; honest known-limitations table for portfolio reviewers.
+- `README.md` -- three changes: current-state line updated to "Portfolio Work complete
+  (2026-06-07); pending independent verification; NOT locked"; new "Portfolio Artifacts
+  (Capstone 6)" section added pointing to architecture, demo script, and resume bullets;
+  milestones table row 6 updated to record Portfolio Work complete.
+- `docs/capstone_status.md` -- this Portfolio Work Notes section added.
+- `docs/implementation-logs/capstone-6/2026-06-07-claude-code-portfolio-work.md` -- implementation log created (continuation pass: added context, corrected command results, updated files-changed list).
+
+### What was deliberately not changed
+
+- No source, test, migration, schema, service, route, config, pyproject, or uv.lock files changed.
+- Historical implementation logs preserved intact.
+- Capstone 6 is NOT marked locked. No git tags or commits created.
+
+### Portfolio Work command results
+
+| Command | Result |
+|---------|--------|
+| `git diff --check` | PASS -- exit 0 |
+| `bash -n scripts/capstone6_demo_flow.sh` | PASS -- syntax valid |
+| `make format-check` | PASS -- 70 files already formatted |
+| `make lint` | PASS -- All checks passed! |
+| `make test` | PASS -- 204 passed in 1.02s |
+
+### Portfolio Work caveats
+
+- No source, test, migration, or config files changed in this pass (docs and scripts only).
+- All caveats from Revision Work and Proof Work remain in force: mocked sessions only, no
+  live-DB proof, migration DDL verified offline only, no async dispatcher poller,
+  actor_id=None for replay audit events, no exactly-once guarantee.
+- docs/architecture.md previously reflected Capstone 3 state; now updated to Capstone 6.
+- Portfolio Work PASS (Volta). Fixes applied (Bohr fix iteration 1: req_ prefix wording; Darwin fix iteration 2: Alpine image tags). Lock-gate candidate docs/checks complete. Final independent lock-gate pending. Capstone 6 is NOT locked. (Original Portfolio Work pass stated "Portfolio Work complete; pending independent verification"; superseded by Volta PASS / lock-gate candidate status recorded above.)
+
+### Fix iteration 1 (Bohr finding -- 2026-06-07)
+
+Verifier Bohr FAIL: portfolio docs overclaimed that the request-ID middleware generates
+UUID / UUID4 values. Actual implementation (`app/core/request_context.py`) generates IDs
+using `secrets.token_hex` prefixed with `req_`. Tests (`tests/test_request_id.py`) assert
+the `req_` prefix. UUID was never used for request IDs.
+
+Corrections applied (docs and scripts only; no app source, tests, migrations, Docker, CI,
+pyproject, or uv.lock modified):
+
+- `README.md` Portfolio Highlights (C6): removed UUID wording; stated server-generated IDs
+  use req_ + random hex; client-supplied values echoed unchanged.
+- `docs/architecture.md`: Mermaid node, component table, and Request-ID Middleware section --
+  removed UUID/UUID4 claims; stated req_ + random hex via secrets.token_hex.
+- `scripts/capstone6_demo_flow.sh` section 2: removed UUID4 claim; stated req_ + random hex.
+- `docs/portfolio_resume_bullets.md` request-ID bullet: removed UUID4 claim; stated
+  req_-prefixed random hex.
+- `docs/implementation-logs/capstone-6/2026-06-07-claude-code-portfolio-work.md`: Fix
+  iteration 1 section added.
+
+Status: Fix iteration 1 applied. Pending re-verification. NOT locked.
+
+### Post-fix iteration 1 command results (2026-06-07)
+
+| Command | Result |
+|---------|--------|
+| `git diff --check` | PASS -- exit 0 |
+| `bash -n scripts/capstone6_demo_flow.sh` | PASS -- syntax valid |
+| stale request-ID overclaim search | PASS -- remaining UUID/UUID4 matches are only in fix-iteration audit trail or valid webhook/audit UUID references |
+| `make format-check` | PASS -- 70 files already formatted |
+| `make lint` | PASS -- All checks passed! |
+| `make test` | PASS -- 204 passed in 1.13s |
+
+Lock status: NOT locked. Pending re-verification after fix iteration 1.
+
+### Fix iteration 2 (Darwin finding -- 2026-06-07)
+
+Darwin FAIL: `docs/architecture.md` Docker Compose Services table listed postgres image as
+`postgres:16` and redis image as `redis:7`; `docker-compose.yml` actually uses
+`postgres:16-alpine` and `redis:7-alpine`. Corrected `docs/architecture.md` table to
+`postgres:16-alpine` and `redis:7-alpine`; ports unchanged. No app source, tests, or
+config modified. Pending re-verification. NOT locked.
+
+### Post-fix iteration 2 command results (2026-06-07)
+
+| Command | Result |
+|---------|--------|
+| `git diff --check` | PASS -- exit 0 |
+| `bash -n scripts/capstone6_demo_flow.sh` | PASS -- syntax valid |
+| Compose image tag check (docs/architecture.md vs docker-compose.yml) | PASS -- postgres:16-alpine and redis:7-alpine match |
+| `make format-check` | PASS -- 70 files already formatted |
+| `make lint` | PASS -- All checks passed! |
+| `make test` | PASS -- 204 passed in 0.87s |
+
+Portfolio Work PASS (Volta). Fix iterations 1 (Bohr) and 2 (Darwin) applied. Post-fix iteration 2 validation: all checks PASS. Lock-gate candidate docs/checks complete. Final independent lock-gate pending. Capstone 6 is NOT locked.
+
+---
+
+## Capstone 6 Lock-Gate Candidate Notes
+
+- Lock-gate candidate date: 2026-06-07
+- Log: docs/implementation-logs/capstone-6/2026-06-07-capstone-6-lock.md
+- Release label: v0.7-production-ready-backend (documentation boundary only; no git tag)
+- Status: **LOCKED -- v0.7-production-ready-backend (2026-06-07)**; final independent lock-gate re-verification PASS (Helmholtz)
+
+### Verifier chain
+
+Noether PASS -> Hilbert PASS -> Nietzsche FAIL -> fix -> Euclid PASS -> Bohr FAIL -> fix -> Darwin FAIL -> fix -> Volta PASS -> Fermat FAIL (lock-gate: "delivered" key in metrics docs/scripts) -> fix iteration 1 -> Plato FAIL (lock-gate: "delivered" key in test fixture) -> fix iteration 2 -> Helmholtz PASS (final independent lock-gate re-verification) -- Capstone 6 LOCKED as v0.7-production-ready-backend (2026-06-07); no git tag
+
+### Lock-gate candidate command results
+
+| Command | Result |
+|---------|--------|
+| `git diff --cached --check` | PASS |
+| `git diff --check` | PASS |
+| `bash -n scripts/capstone6_demo_flow.sh` | PASS |
+| `make format-check` | PASS -- 70 files |
+| `make lint` | PASS |
+| `make test` | PASS -- 204 passed in 0.88s |
+| `make coverage` | PASS -- 204 passed in 1.42s / 91% |
+| `uv lock --check` | PASS -- 39 packages |
+| `uv run alembic heads` | PASS -- 0004 |
+| `uv run alembic upgrade head --sql` | PASS |
+| `docker compose config --quiet` | PASS |
+| `uv run pytest tests/test_metrics.py tests/test_request_id.py tests/test_e2e_flow.py tests/test_worker.py tests/test_webhooks.py tests/test_tenant_isolation.py -q` | PASS -- 100 passed in 0.78s |
+| `docker compose build` | PASS |
+
+### Live Compose smoke summary
+
+- Alternate ports: API 18080, Postgres 15432, Redis 16379, mock receiver 19090
+- Alembic migrations 0001-0004 applied cleanly
+- Services api / worker / scheduler / mock-receiver / postgres / redis: healthy or running
+- API `/health/live`, `/health/ready`, mock receiver `/health/live` returned ok
+- Logs showed structured JSON with `request_completed` entries including req_ request IDs, `worker_started`, `scheduler_started`
+- `docker compose down` and `docker compose ps` after down: PASS -- empty (all containers stopped and removed)
+
+### Fix iteration 1 (Fermat finding -- 2026-06-07)
+
+Final independent lock-gate: Fermat FAIL. Finding: metrics examples in `docs/architecture.md`
+and `scripts/capstone6_demo_flow.sh` used "delivered" as the webhook delivery success status key;
+actual implementation (`app/services/webhook_delivery_service.py` DeliveryStatus) uses "succeeded".
+Files fixed: `docs/architecture.md` Metrics Endpoint example and `scripts/capstone6_demo_flow.sh`
+section 3 expected shape. No source, test, migration, or config files modified.
+Status: Fix iteration 1 applied (2026-06-07). Final independent lock-gate re-verification pending.
+Capstone 6 is NOT locked.
+
+### Post-fix iteration 1 command results (2026-06-07)
+
+| Command | Result |
+|---------|--------|
+| `git diff --cached --check` | PASS -- exit 0 |
+| `git diff --check` | PASS -- exit 0 |
+| `bash -n scripts/capstone6_demo_flow.sh` | PASS -- syntax valid |
+| active delivered status-key search | INCOMPLETE -- docs/scripts examples corrected to succeeded, but tests/test_metrics.py happy-path fixture/assertion still used "delivered"; discovered by Plato (fix iteration 2) |
+| `make format-check` | PASS -- 70 files already formatted |
+| `make lint` | PASS -- All checks passed! |
+| `make test` | PASS -- 204 passed in 0.98s |
+| `make coverage` | PASS -- 204 passed in 1.55s / 91% |
+| `uv run pytest tests/test_metrics.py tests/test_request_id.py tests/test_worker.py tests/test_webhooks.py tests/test_tenant_isolation.py tests/test_e2e_flow.py -q` | PASS -- 100 passed in 0.72s |
+
+Lock status: final independent lock-gate pending re-verification. Capstone 6 is NOT locked.
+
+### Fix iteration 2 (Plato finding -- 2026-06-07)
+
+Final lock-gate re-verifier: Plato FAIL. Finding: `tests/test_metrics.py` happy-path fixture row
+and assertion still used "delivered" as the webhook delivery success status key; actual
+implementation uses "succeeded". The post-fix-1 "active delivered status-key search: PASS"
+result was incomplete (checked docs/scripts only; missed test file). File fixed:
+`tests/test_metrics.py` `wh_rows` tuple changed to `("succeeded", 4)` and assertion changed
+to `data["webhook_deliveries_by_status"]["succeeded"] == 4`. No source, migration, config,
+Docker, CI, pyproject, or uv.lock modified. Post-fix-1 "PASS" result corrected above to
+INCOMPLETE (historical/fix context only).
+Status: fix applied (2026-06-07); final independent lock-gate re-verification pending; NOT locked.
+
+### Post-fix iteration 2 command results (2026-06-07)
+
+| Command | Result |
+|---------|--------|
+| `git diff --cached --check` | PASS -- exit 0 |
+| `git diff --check` | PASS -- exit 0 |
+| `bash -n scripts/capstone6_demo_flow.sh` | PASS -- syntax valid |
+| `git tag --list v0.7*` | PASS -- no output / no tag |
+| delivered status-key sweep | PASS -- active metrics examples and tests now use succeeded; remaining delivered text is fix-history/log-message wording only |
+| `make format-check` | PASS -- 70 files already formatted |
+| `make lint` | PASS -- All checks passed! |
+| `uv run pytest tests/test_metrics.py -q` | PASS -- 5 passed in 0.60s |
+| focused Capstone 6 pytest | PASS -- 100 passed in 0.86s |
+| `make test` | PASS -- 204 passed in 0.85s |
+| `make coverage` | PASS -- 204 passed in 1.68s / 91% |
+| `uv lock --check` | PASS -- resolved 39 packages in 29ms |
+| `uv run alembic heads` | PASS -- 0004 (head) |
+| `docker compose config --quiet` | PASS -- exit 0 |
+| `uv run alembic upgrade head --sql` | PASS -- offline SQL generated through 0004, ending COMMIT |
+| `docker compose build` | PASS -- images built: reliableflow-api, reliableflow-worker, reliableflow-scheduler, reliableflow-mock-receiver |
+
+Lock status: final independent lock-gate pending re-verification. Capstone 6 is NOT locked.
+
+### Caveats
+
+- No live SKIP LOCKED concurrency proof; `FOR UPDATE SKIP LOCKED` verified only via compiled SQL string in unit test.
+- Live smoke covers health endpoints only; not a full authenticated API demo (no seed data or API-key creation in smoke pass).
+- No async webhook dispatcher poller; replayed deliveries return to `pending` but are not auto-dispatched.
+- No exactly-once delivery guarantee claimed.
+- Dockerfile is single-stage / runs as root; multi-stage and non-root user are future improvements.
+- `actor_id=None` for replay audit events; key UUID extraction deferred.
+- No GitHub Actions run recorded; CI pipeline defined in `.github/workflows/` but not triggered in this pass.
+- No git tag created; v0.7-production-ready-backend is a documentation lock-boundary label only.

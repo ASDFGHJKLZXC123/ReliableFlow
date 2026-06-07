@@ -17,6 +17,11 @@ def _verify(secret: str, timestamp: str, body: bytes, header_value: str) -> bool
     return hmac.compare_digest(expected, header_value)
 
 
+@app.get("/health/live")
+async def health_live() -> Response:
+    return Response(content='{"status":"ok"}', status_code=200, media_type="application/json")
+
+
 @app.post("/webhooks/{event_name}")
 async def receive_webhook(event_name: str, request: Request) -> Response:
     body = await request.body()
@@ -31,13 +36,16 @@ async def receive_webhook(event_name: str, request: Request) -> Response:
             return Response(content="Invalid signature", status_code=400)
 
     import json
+
     try:
         payload = json.loads(body)
     except Exception:
         payload = {}
 
     return Response(
-        content=json.dumps({"received": True, "event": event_name, "delivery_id": delivery_id, "payload": payload}),
+        content=json.dumps(
+            {"received": True, "event": event_name, "delivery_id": delivery_id, "payload": payload}
+        ),
         status_code=200,
         media_type="application/json",
     )

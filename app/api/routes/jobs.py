@@ -82,17 +82,11 @@ async def list_jobs(
     if status is not None:
         filters.append(Job.status == status)
 
-    total_result = await db.execute(
-        select(func.count()).select_from(Job).where(*filters)
-    )
+    total_result = await db.execute(select(func.count()).select_from(Job).where(*filters))
     total = total_result.scalar_one()
 
     jobs_result = await db.execute(
-        select(Job)
-        .where(*filters)
-        .order_by(Job.created_at.desc())
-        .limit(limit)
-        .offset(offset)
+        select(Job).where(*filters).order_by(Job.created_at.desc()).limit(limit).offset(offset)
     )
     jobs = list(jobs_result.scalars().all())
     return JobListRead(items=[JobRead.model_validate(j) for j in jobs], total=total)
@@ -104,9 +98,7 @@ async def get_job(
     workspace: Workspace = Depends(require_workspace),
     db: AsyncSession = Depends(get_session),
 ) -> JobRead:
-    result = await db.execute(
-        select(Job).where(Job.id == job_id, Job.workspace_id == workspace.id)
-    )
+    result = await db.execute(select(Job).where(Job.id == job_id, Job.workspace_id == workspace.id))
     job = result.scalar_one_or_none()
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")

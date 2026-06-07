@@ -53,6 +53,7 @@ async def authed_client(ws):
 
 # --- POST /api/v1/schedules ---
 
+
 async def test_create_schedule_returns_201(authed_client, ws):
     sched = _schedule(ws.id)
 
@@ -62,6 +63,7 @@ async def test_create_schedule_returns_201(authed_client, ws):
     mock_db.refresh = AsyncMock(side_effect=lambda s: None)
 
     import app.api.routes.schedules as sched_module
+
     orig_cls = sched_module.ScheduledJob
     sched_module.ScheduledJob = lambda **kwargs: sched
 
@@ -116,6 +118,7 @@ async def test_create_schedule_missing_cron_returns_422(authed_client):
 
 # --- GET /api/v1/schedules ---
 
+
 async def test_list_schedules_empty(authed_client, ws):
     mock_count = MagicMock()
     mock_count.scalar_one.return_value = 0
@@ -168,6 +171,7 @@ async def test_list_schedules_returns_items(authed_client, ws):
 
 
 # --- GET /api/v1/schedules/{schedule_id} ---
+
 
 async def test_get_schedule_returns_detail(authed_client, ws):
     sched = _schedule(ws.id)
@@ -238,6 +242,7 @@ async def test_get_schedule_cross_tenant_returns_404(ws):
 
 # --- PATCH /api/v1/schedules/{schedule_id} ---
 
+
 async def test_patch_schedule_updates_name(authed_client, ws):
     sched = _schedule(ws.id)
 
@@ -296,6 +301,7 @@ async def test_patch_schedule_not_found_returns_404(authed_client, ws):
 
 
 # --- DELETE /api/v1/schedules/{schedule_id} ---
+
 
 async def test_delete_schedule_returns_204(authed_client, ws):
     sched = _schedule(ws.id)

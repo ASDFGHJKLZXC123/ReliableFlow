@@ -58,6 +58,7 @@ async def authed_client(ws):
 
 # --- create job ---
 
+
 async def test_create_job_returns_201(authed_client, ws):
     job = _job(ws.id)
 
@@ -70,6 +71,7 @@ async def test_create_job_returns_201(authed_client, ws):
         yield mock_db
 
     import app.api.routes.jobs as jobs_module
+
     original_job_cls = jobs_module.Job
     jobs_module.Job = lambda **kwargs: job
     app.dependency_overrides[get_session] = _fake_get_session
@@ -126,6 +128,7 @@ async def test_create_job_missing_payload_returns_422(authed_client):
 
 
 # --- list jobs ---
+
 
 async def test_list_jobs_empty(authed_client, ws):
     mock_count = MagicMock()
@@ -214,6 +217,7 @@ async def test_list_jobs_invalid_status_returns_422(authed_client):
 
 # --- get job detail ---
 
+
 async def test_get_job_returns_job(authed_client, ws):
     job = _job(ws.id)
 
@@ -262,6 +266,7 @@ async def test_get_job_invalid_uuid_returns_422(authed_client):
 
 
 # --- idempotency ---
+
 
 async def test_create_job_with_idempotency_key_returns_201(authed_client, ws):
     mock_db = AsyncMock()
@@ -321,7 +326,11 @@ async def test_duplicate_idempotency_key_returns_200_existing(authed_client, ws)
     try:
         response = await authed_client.post(
             "/api/v1/jobs",
-            json={"job_type": "send_email", "payload": {"to": "u@example.com"}, "idempotency_key": "key-dup"},
+            json={
+                "job_type": "send_email",
+                "payload": {"to": "u@example.com"},
+                "idempotency_key": "key-dup",
+            },
         )
     finally:
         app.dependency_overrides.pop(get_session, None)
@@ -376,7 +385,11 @@ async def test_idempotency_atomic_conflict_returns_200(authed_client, ws):
     try:
         response = await authed_client.post(
             "/api/v1/jobs",
-            json={"job_type": "send_email", "payload": {"to": "u@example.com"}, "idempotency_key": "race-key"},
+            json={
+                "job_type": "send_email",
+                "payload": {"to": "u@example.com"},
+                "idempotency_key": "race-key",
+            },
         )
     finally:
         app.dependency_overrides.pop(get_session, None)
@@ -435,7 +448,11 @@ async def test_concurrent_idempotency_simulation_no_500(authed_client, ws):
 
     app.dependency_overrides[get_session] = _factory_session
 
-    body = {"job_type": "send_email", "payload": {"to": "u@example.com"}, "idempotency_key": "concurrent-key"}
+    body = {
+        "job_type": "send_email",
+        "payload": {"to": "u@example.com"},
+        "idempotency_key": "concurrent-key",
+    }
     r1, r2 = await asyncio.gather(
         authed_client.post("/api/v1/jobs", json=body),
         authed_client.post("/api/v1/jobs", json=body),
@@ -445,7 +462,9 @@ async def test_concurrent_idempotency_simulation_no_500(authed_client, ws):
 
     codes = {r1.status_code, r2.status_code}
     assert 500 not in codes, f"Got 500 in concurrent simulation: {r1.status_code}, {r2.status_code}"
-    assert all(c in (200, 201) for c in codes), f"Unexpected codes: {r1.status_code}, {r2.status_code}"
+    assert all(c in (200, 201) for c in codes), (
+        f"Unexpected codes: {r1.status_code}, {r2.status_code}"
+    )
 
 
 async def test_create_job_with_run_after_passes_to_job(authed_client, ws):
@@ -486,7 +505,11 @@ async def test_create_job_with_run_after_passes_to_job(authed_client, ws):
     try:
         response = await authed_client.post(
             "/api/v1/jobs",
-            json={"job_type": "send_email", "payload": {"to": "u@example.com"}, "run_after": run_after_str},
+            json={
+                "job_type": "send_email",
+                "payload": {"to": "u@example.com"},
+                "run_after": run_after_str,
+            },
         )
     finally:
         jobs_module.Job = original_job_cls

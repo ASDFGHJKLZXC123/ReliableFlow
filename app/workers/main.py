@@ -1,4 +1,5 @@
 """Async worker entrypoint. Run with: python -m app.workers.main"""
+
 from __future__ import annotations
 
 import asyncio
@@ -6,6 +7,7 @@ import logging
 import signal
 import uuid
 
+from app.core.logging import configure_logging, log_event
 from app.db.session import AsyncSessionLocal
 from app.services.worker import WorkerConfig, process_job_once
 
@@ -19,7 +21,7 @@ _shutdown = False
 def request_shutdown(signum: int, frame: object) -> None:
     global _shutdown
     _shutdown = True
-    logger.info("shutdown_requested", extra={"signal": signum})
+    log_event(logger, "shutdown_requested", signal=signum)
 
 
 def is_shutdown_requested() -> bool:
@@ -35,7 +37,7 @@ async def run_worker() -> None:
 
     worker_id = str(uuid.uuid4())
     config = WorkerConfig(worker_id=worker_id)
-    logger.info("worker_started", extra={"worker_id": worker_id})
+    log_event(logger, "worker_started", worker_id=worker_id)
 
     while not _shutdown:
         async with AsyncSessionLocal() as db:
@@ -43,8 +45,9 @@ async def run_worker() -> None:
         if job is None and not _shutdown:
             await asyncio.sleep(POLL_INTERVAL_SECONDS)
 
-    logger.info("worker_stopped", extra={"worker_id": worker_id})
+    log_event(logger, "worker_stopped", worker_id=worker_id)
 
 
 if __name__ == "__main__":
+    configure_logging()
     asyncio.run(run_worker())

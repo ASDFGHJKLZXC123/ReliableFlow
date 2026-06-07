@@ -165,6 +165,44 @@ class TestProcessOneSchedule:
         assert result is False
         db.rollback.assert_called_once()
 
+    async def test_scheduler_job_created_log_includes_schedule_id_and_idempotency_key(self, caplog):
+        import logging
+
+        sched = _schedule()
+        db = _mock_db(existing_job=None)
+
+        with caplog.at_level(logging.INFO, logger="app.scheduler.main"):
+            await process_one_schedule(db, sched)
+
+        record = next(
+            (r for r in caplog.records if r.getMessage() == "scheduler_job_created"), None
+        )
+        assert record is not None
+        assert record.schedule_id == str(sched.id)
+        expected_key = (
+            f"{sched.id}:{datetime(2026, 6, 7, 9, 0, 0, tzinfo=timezone.utc).isoformat()}"
+        )
+        assert record.idempotency_key == expected_key
+
+    async def test_scheduler_duplicate_log_includes_schedule_id_and_idempotency_key(self, caplog):
+        import logging
+        from unittest.mock import MagicMock
+        from app.models.job import Job
+
+        sched = _schedule()
+        existing_job = MagicMock(spec=Job)
+        db = _mock_db(existing_job=existing_job)
+
+        with caplog.at_level(logging.INFO, logger="app.scheduler.main"):
+            await process_one_schedule(db, sched)
+
+        record = next(
+            (r for r in caplog.records if r.getMessage() == "scheduler_slot_already_exists"), None
+        )
+        assert record is not None
+        assert record.schedule_id == str(sched.id)
+        assert hasattr(record, "idempotency_key")
+
     async def test_no_drift_invariant(self):
         """Calling process_one_schedule repeatedly with the same base gives consistent next_run_at."""
         scheduled_time = datetime(2026, 6, 7, 9, 0, 0, tzinfo=timezone.utc)

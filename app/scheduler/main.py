@@ -1,4 +1,5 @@
 """Async scheduler entrypoint. Run with: python -m app.scheduler.main"""
+
 from __future__ import annotations
 
 import asyncio
@@ -10,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.logging import configure_logging, log_event
 from app.db.session import AsyncSessionLocal
 from app.models.job import Job
 from app.models.schedule import ScheduledJob
@@ -26,7 +28,7 @@ _shutdown = False
 def request_shutdown(signum: int, frame: object) -> None:
     global _shutdown
     _shutdown = True
-    logger.info("scheduler_shutdown_requested", extra={"signal": signum})
+    log_event(logger, "scheduler_shutdown_requested", signal=signum)
 
 
 def is_shutdown_requested() -> bool:
@@ -55,9 +57,11 @@ async def process_one_schedule(db: AsyncSession, schedule: object) -> bool:
         schedule.last_run_at = scheduled_run_time
         schedule.next_run_at = new_next_run
         await db.commit()
-        logger.info(
+        log_event(
+            logger,
             "scheduler_slot_already_exists",
-            extra={"schedule_id": str(schedule.id), "idempotency_key": idempotency_key},
+            schedule_id=str(schedule.id),
+            idempotency_key=idempotency_key,
         )
         return False
 
@@ -85,16 +89,21 @@ async def process_one_schedule(db: AsyncSession, schedule: object) -> bool:
 
     try:
         await db.commit()
-        logger.info(
+        log_event(
+            logger,
             "scheduler_job_created",
-            extra={"schedule_id": str(schedule.id), "idempotency_key": idempotency_key},
+            schedule_id=str(schedule.id),
+            idempotency_key=idempotency_key,
         )
         return True
     except IntegrityError:
         await db.rollback()
-        logger.warning(
+        log_event(
+            logger,
             "scheduler_integrity_error_duplicate",
-            extra={"schedule_id": str(schedule.id), "idempotency_key": idempotency_key},
+            level=logging.WARNING,
+            schedule_id=str(schedule.id),
+            idempotency_key=idempotency_key,
         )
         return False
 
@@ -123,19 +132,20 @@ async def run_scheduler() -> None:
     signal.signal(signal.SIGTERM, request_shutdown)
     signal.signal(signal.SIGINT, request_shutdown)
 
-    logger.info("scheduler_started")
+    log_event(logger, "scheduler_started")
 
     while not _shutdown:
         try:
             async with AsyncSessionLocal() as db:
                 await process_due_schedules(db)
         except Exception as exc:
-            logger.error("scheduler_poll_error", extra={"error": str(exc)})
+            log_event(logger, "scheduler_poll_error", level=logging.ERROR, error=str(exc))
         if not _shutdown:
             await asyncio.sleep(POLL_INTERVAL_SECONDS)
 
-    logger.info("scheduler_stopped")
+    log_event(logger, "scheduler_stopped")
 
 
 if __name__ == "__main__":
+    configure_logging()
     asyncio.run(run_scheduler())

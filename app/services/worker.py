@@ -8,6 +8,7 @@ from typing import Awaitable, Callable
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.logging import log_event
 from app.models.job import Job, JobAttempt, JobStatus
 from app.services.retry import calculate_next_run_after, should_dead_letter
 from app.services.transitions import apply_transition
@@ -45,9 +46,7 @@ DEFAULT_HANDLERS: dict[str, Handler] = {
 }
 
 
-async def claim_next_job(
-    db: AsyncSession, config: WorkerConfig, now: datetime
-) -> Job | None:
+async def claim_next_job(db: AsyncSession, config: WorkerConfig, now: datetime) -> Job | None:
     result = await db.execute(
         sa.select(Job)
         .where(Job.status == JobStatus.pending)
@@ -84,16 +83,15 @@ async def process_job_once(
     if job is None:
         return None
 
-    logger.info(
+    log_event(
+        logger,
         "job_claimed",
-        extra={
-            "worker_id": config.worker_id,
-            "job_id": str(job.id),
-            "attempt_number": job.attempt_count,
-            "job_type": job.job_type,
-            "status": "running",
-            "duration_ms": 0,
-        },
+        worker_id=config.worker_id,
+        job_id=str(job.id),
+        attempt_number=job.attempt_count,
+        job_type=job.job_type,
+        status="running",
+        duration_ms=0,
     )
 
     attempt = JobAttempt(
@@ -127,15 +125,14 @@ async def process_job_once(
         await create_deliveries_for_job(
             str(job.id), str(job.workspace_id), "job.succeeded", delivery_payload, db
         )
-        logger.info(
+        log_event(
+            logger,
             "job_succeeded",
-            extra={
-                "worker_id": config.worker_id,
-                "job_id": str(job.id),
-                "attempt_number": job.attempt_count,
-                "status": "succeeded",
-                "duration_ms": duration_ms,
-            },
+            worker_id=config.worker_id,
+            job_id=str(job.id),
+            attempt_number=job.attempt_count,
+            status="succeeded",
+            duration_ms=duration_ms,
         )
     except Exception as exc:
         finished_at = now_fn()
@@ -145,16 +142,16 @@ async def process_job_once(
         if should_dead_letter(job.attempt_count, job.max_attempts):
             apply_transition(job, JobStatus.dead_letter)
             attempt.status = JobStatus.dead_letter
-            logger.warning(
+            log_event(
+                logger,
                 "job_dead_lettered",
-                extra={
-                    "worker_id": config.worker_id,
-                    "job_id": str(job.id),
-                    "attempt_number": job.attempt_count,
-                    "status": "dead_letter",
-                    "duration_ms": duration_ms,
-                    "error": str(exc),
-                },
+                level=logging.WARNING,
+                worker_id=config.worker_id,
+                job_id=str(job.id),
+                attempt_number=job.attempt_count,
+                status="dead_letter",
+                duration_ms=duration_ms,
+                error=str(exc),
             )
         else:
             apply_transition(job, JobStatus.pending)
@@ -162,16 +159,16 @@ async def process_job_once(
                 job.attempt_count, finished_at, config.jitter_seconds
             )
             attempt.status = JobStatus.failed
-            logger.warning(
+            log_event(
+                logger,
                 "job_failed_retrying",
-                extra={
-                    "worker_id": config.worker_id,
-                    "job_id": str(job.id),
-                    "attempt_number": job.attempt_count,
-                    "status": "failed",
-                    "duration_ms": duration_ms,
-                    "error": str(exc),
-                },
+                level=logging.WARNING,
+                worker_id=config.worker_id,
+                job_id=str(job.id),
+                attempt_number=job.attempt_count,
+                status="failed",
+                duration_ms=duration_ms,
+                error=str(exc),
             )
 
     attempt.finished_at = finished_at
@@ -181,9 +178,7 @@ async def process_job_once(
     return job
 
 
-async def recover_stuck_jobs(
-    db: AsyncSession, now: datetime, limit: int = 100
-) -> int:
+async def recover_stuck_jobs(db: AsyncSession, now: datetime, limit: int = 100) -> int:
     result = await db.execute(
         sa.select(Job)
         .where(Job.status == JobStatus.running)
@@ -198,15 +193,15 @@ async def recover_stuck_jobs(
         apply_transition(job, JobStatus.pending)
         job.locked_by = None
         job.locked_until = None
-        logger.warning(
+        log_event(
+            logger,
             "job_recovered",
-            extra={
-                "worker_id": "recovery",
-                "job_id": str(job.id),
-                "attempt_number": job.attempt_count,
-                "status": "pending",
-                "duration_ms": 0,
-            },
+            level=logging.WARNING,
+            worker_id="recovery",
+            job_id=str(job.id),
+            attempt_number=job.attempt_count,
+            status="pending",
+            duration_ms=0,
         )
     await db.flush()
     await db.commit()

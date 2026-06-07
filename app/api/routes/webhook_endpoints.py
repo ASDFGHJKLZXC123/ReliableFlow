@@ -27,10 +27,13 @@ _LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
 
 def _check_url(url: str) -> None:
     from urllib.parse import urlparse
+
     parsed = urlparse(url)
     env = settings.reliableflow_env.lower()
     if env not in ("test", "dev", "development") and parsed.hostname in _LOOPBACK_HOSTS:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Loopback URLs are not allowed")
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Loopback URLs are not allowed"
+        )
 
 
 def _mask_secret() -> str:
@@ -165,12 +168,18 @@ async def test_endpoint(
     try:
         async with httpx.AsyncClient(timeout=ep.timeout_seconds) as client:
             resp = await client.post(ep.url, content=body_bytes, headers=headers)
-        return {"success": True, "status_code": resp.status_code, "response_preview": resp.text[:200]}
+        return {
+            "success": True,
+            "status_code": resp.status_code,
+            "response_preview": resp.text[:200],
+        }
     except Exception as exc:
         return {"success": False, "error": str(exc)}
 
 
-async def _get_or_404(endpoint_id: uuid.UUID, workspace_id: uuid.UUID, db: AsyncSession) -> WebhookEndpoint:
+async def _get_or_404(
+    endpoint_id: uuid.UUID, workspace_id: uuid.UUID, db: AsyncSession
+) -> WebhookEndpoint:
     result = await db.execute(
         select(WebhookEndpoint).where(
             WebhookEndpoint.id == endpoint_id,
@@ -179,5 +188,7 @@ async def _get_or_404(endpoint_id: uuid.UUID, workspace_id: uuid.UUID, db: Async
     )
     ep = result.scalar_one_or_none()
     if ep is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Webhook endpoint not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Webhook endpoint not found"
+        )
     return ep

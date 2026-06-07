@@ -26,7 +26,9 @@ async def list_dead_letter_jobs(
     offset: int = Query(default=0, ge=0),
 ) -> JobListRead:
     count_result = await db.execute(
-        select(func.count()).select_from(Job).where(
+        select(func.count())
+        .select_from(Job)
+        .where(
             Job.workspace_id == workspace.id,
             Job.status == JobStatus.dead_letter,
         )
@@ -50,9 +52,7 @@ async def replay_dead_letter_job(
     workspace: Workspace = Depends(require_workspace),
     db: AsyncSession = Depends(get_session),
 ) -> JobRead:
-    result = await db.execute(
-        select(Job).where(Job.id == job_id, Job.workspace_id == workspace.id)
-    )
+    result = await db.execute(select(Job).where(Job.id == job_id, Job.workspace_id == workspace.id))
     job = result.scalar_one_or_none()
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
@@ -87,7 +87,9 @@ async def list_dead_letter_webhooks(
     offset: int = Query(default=0, ge=0),
 ) -> WebhookDeliveryListRead:
     count_result = await db.execute(
-        select(func.count()).select_from(WebhookDelivery).where(
+        select(func.count())
+        .select_from(WebhookDelivery)
+        .where(
             WebhookDelivery.workspace_id == workspace.id,
             WebhookDelivery.status == "dead_letter",
         )
@@ -125,7 +127,9 @@ async def replay_dead_letter_webhook(
     )
     delivery = result.scalar_one_or_none()
     if delivery is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Webhook delivery not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Webhook delivery not found"
+        )
 
     if delivery.status != "dead_letter":
         raise HTTPException(

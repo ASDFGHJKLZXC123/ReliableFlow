@@ -5,6 +5,7 @@ Revises: 0001
 Create Date: 2026-06-06
 
 """
+
 from typing import Sequence, Union
 
 from alembic import op
@@ -19,9 +20,18 @@ depends_on: Union[str, Sequence[str], None] = None
 def upgrade() -> None:
     # jobs: worker/retry columns
     op.add_column("jobs", sa.Column("priority", sa.Integer(), nullable=False, server_default="0"))
-    op.add_column("jobs", sa.Column("run_after", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")))
-    op.add_column("jobs", sa.Column("attempt_count", sa.Integer(), nullable=False, server_default="0"))
-    op.add_column("jobs", sa.Column("max_attempts", sa.Integer(), nullable=False, server_default="5"))
+    op.add_column(
+        "jobs",
+        sa.Column(
+            "run_after", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")
+        ),
+    )
+    op.add_column(
+        "jobs", sa.Column("attempt_count", sa.Integer(), nullable=False, server_default="0")
+    )
+    op.add_column(
+        "jobs", sa.Column("max_attempts", sa.Integer(), nullable=False, server_default="5")
+    )
     op.add_column("jobs", sa.Column("locked_by", sa.Text(), nullable=True))
     op.add_column("jobs", sa.Column("locked_until", sa.DateTime(timezone=True), nullable=True))
     op.add_column("jobs", sa.Column("last_error", sa.Text(), nullable=True))

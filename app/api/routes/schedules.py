@@ -47,9 +47,9 @@ async def list_schedules(
     offset: int = Query(default=0, ge=0),
 ) -> ScheduleListRead:
     count_result = await db.execute(
-        select(func.count()).select_from(ScheduledJob).where(
-            ScheduledJob.workspace_id == workspace.id
-        )
+        select(func.count())
+        .select_from(ScheduledJob)
+        .where(ScheduledJob.workspace_id == workspace.id)
     )
     total = count_result.scalar_one()
 

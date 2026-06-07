@@ -346,3 +346,124 @@ async def test_get_delivery_wrong_workspace_returns_404(client_a):
 
     assert resp.status_code == 404
     assert "workspace_id" in str(mock_db.execute.call_args.args[0]).lower()
+
+
+# ---------------------------------------------------------------------------
+# Schedule route isolation
+# ---------------------------------------------------------------------------
+
+
+async def test_list_schedules_query_filters_by_workspace_id(client_a):
+    """GET /schedules queries must include workspace_id in WHERE clause."""
+    count_result = MagicMock()
+    count_result.scalar_one.return_value = 0
+    items_result = MagicMock()
+    items_result.scalars.return_value.all.return_value = []
+
+    mock_db = AsyncMock()
+    mock_db.execute = AsyncMock(side_effect=[count_result, items_result])
+
+    async def _fake_session():
+        yield mock_db
+
+    app.dependency_overrides[get_session] = _fake_session
+    try:
+        resp = await client_a.get("/api/v1/schedules")
+    finally:
+        app.dependency_overrides.pop(get_session, None)
+
+    assert resp.status_code == 200
+    for call in mock_db.execute.call_args_list:
+        assert "workspace_id" in str(call.args[0]).lower()
+
+
+async def test_get_schedule_wrong_workspace_returns_404(client_a):
+    """GET /schedules/{id} for another workspace's schedule returns 404."""
+    mock_result = MagicMock()
+    mock_result.scalar_one_or_none.return_value = None
+
+    mock_db = AsyncMock()
+    mock_db.execute = AsyncMock(return_value=mock_result)
+
+    async def _fake_session():
+        yield mock_db
+
+    app.dependency_overrides[get_session] = _fake_session
+    try:
+        resp = await client_a.get(f"/api/v1/schedules/{uuid.uuid4()}")
+    finally:
+        app.dependency_overrides.pop(get_session, None)
+
+    assert resp.status_code == 404
+    assert "workspace_id" in str(mock_db.execute.call_args.args[0]).lower()
+
+
+async def test_delete_schedule_wrong_workspace_returns_404(client_a):
+    """DELETE /schedules/{id} for another workspace's schedule returns 404."""
+    mock_result = MagicMock()
+    mock_result.scalar_one_or_none.return_value = None
+
+    mock_db = AsyncMock()
+    mock_db.execute = AsyncMock(return_value=mock_result)
+
+    async def _fake_session():
+        yield mock_db
+
+    app.dependency_overrides[get_session] = _fake_session
+    try:
+        resp = await client_a.delete(f"/api/v1/schedules/{uuid.uuid4()}")
+    finally:
+        app.dependency_overrides.pop(get_session, None)
+
+    assert resp.status_code == 404
+    assert "workspace_id" in str(mock_db.execute.call_args.args[0]).lower()
+
+
+# ---------------------------------------------------------------------------
+# Dead-letter route isolation
+# ---------------------------------------------------------------------------
+
+
+async def test_list_dead_letter_jobs_query_filters_by_workspace_id(client_a):
+    """GET /dead-letter/jobs queries must include workspace_id filter."""
+    count_result = MagicMock()
+    count_result.scalar_one.return_value = 0
+    items_result = MagicMock()
+    items_result.scalars.return_value.all.return_value = []
+
+    mock_db = AsyncMock()
+    mock_db.execute = AsyncMock(side_effect=[count_result, items_result])
+
+    async def _fake_session():
+        yield mock_db
+
+    app.dependency_overrides[get_session] = _fake_session
+    try:
+        resp = await client_a.get("/api/v1/dead-letter/jobs")
+    finally:
+        app.dependency_overrides.pop(get_session, None)
+
+    assert resp.status_code == 200
+    for call in mock_db.execute.call_args_list:
+        assert "workspace_id" in str(call.args[0]).lower()
+
+
+async def test_replay_dead_letter_job_wrong_workspace_returns_404(client_a):
+    """POST /dead-letter/jobs/{id}/replay for another workspace's job returns 404."""
+    mock_result = MagicMock()
+    mock_result.scalar_one_or_none.return_value = None
+
+    mock_db = AsyncMock()
+    mock_db.execute = AsyncMock(return_value=mock_result)
+
+    async def _fake_session():
+        yield mock_db
+
+    app.dependency_overrides[get_session] = _fake_session
+    try:
+        resp = await client_a.post(f"/api/v1/dead-letter/jobs/{uuid.uuid4()}/replay")
+    finally:
+        app.dependency_overrides.pop(get_session, None)
+
+    assert resp.status_code == 404
+    assert "workspace_id" in str(mock_db.execute.call_args.args[0]).lower()

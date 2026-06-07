@@ -1,0 +1,16 @@
+.git
+.github
+__pycache__
+**/__pycache__
+*.pyc
+*.pyo
+.pytest_cache
+.ruff_cache
+.venv
+docs
+tests
+*.md
+.env
+.env.*
+docker
+scripts

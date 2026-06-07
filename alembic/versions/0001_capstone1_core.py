@@ -21,7 +21,9 @@ def upgrade() -> None:
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
         sa.Column("name", sa.String(255), nullable=False),
         sa.Column("slug", sa.String(100), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+        sa.Column(
+            "created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+        ),
     )
     op.create_index("ix_workspaces_slug", "workspaces", ["slug"], unique=True)
 
@@ -33,7 +35,9 @@ def upgrade() -> None:
         sa.Column("key_hash", sa.String(64), nullable=False),
         sa.Column("key_prefix", sa.String(12), nullable=False),
         sa.Column("is_revoked", sa.Boolean(), nullable=False, server_default="false"),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+        sa.Column(
+            "created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+        ),
         sa.Column("revoked_at", sa.DateTime(timezone=True), nullable=True),
         sa.ForeignKeyConstraint(["workspace_id"], ["workspaces.id"], ondelete="CASCADE"),
     )
@@ -41,7 +45,12 @@ def upgrade() -> None:
     op.create_index("ix_api_keys_key_hash", "api_keys", ["key_hash"], unique=True)
 
     jobstatus_enum = postgresql.ENUM(
-        "pending", "running", "succeeded", "failed", "dead_letter", "canceled",
+        "pending",
+        "running",
+        "succeeded",
+        "failed",
+        "dead_letter",
+        "canceled",
         name="jobstatus",
     )
     jobstatus_enum.create(op.get_bind(), checkfirst=True)
@@ -54,16 +63,26 @@ def upgrade() -> None:
         sa.Column(
             "status",
             postgresql.ENUM(
-                "pending", "running", "succeeded", "failed", "dead_letter", "canceled",
-                name="jobstatus", create_type=False,
+                "pending",
+                "running",
+                "succeeded",
+                "failed",
+                "dead_letter",
+                "canceled",
+                name="jobstatus",
+                create_type=False,
             ),
             nullable=False,
             server_default="pending",
         ),
         sa.Column("payload", postgresql.JSONB(), nullable=True),
         sa.Column("idempotency_key", sa.String(255), nullable=True),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+        sa.Column(
+            "created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+        ),
+        sa.Column(
+            "updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+        ),
         sa.ForeignKeyConstraint(["workspace_id"], ["workspaces.id"], ondelete="CASCADE"),
     )
     op.create_index("ix_jobs_workspace_status", "jobs", ["workspace_id", "status"])
@@ -84,8 +103,14 @@ def upgrade() -> None:
         sa.Column(
             "status",
             postgresql.ENUM(
-                "pending", "running", "succeeded", "failed", "dead_letter", "canceled",
-                name="jobstatus", create_type=False,
+                "pending",
+                "running",
+                "succeeded",
+                "failed",
+                "dead_letter",
+                "canceled",
+                name="jobstatus",
+                create_type=False,
             ),
             nullable=False,
         ),

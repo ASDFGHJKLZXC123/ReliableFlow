@@ -332,9 +332,7 @@ async def test_replay_dead_letter_webhook_resets_to_pending(authed_client, ws):
 
     app.dependency_overrides[get_session] = _fake_session
     try:
-        response = await authed_client.post(
-            f"/api/v1/dead-letter/webhooks/{delivery.id}/replay"
-        )
+        response = await authed_client.post(f"/api/v1/dead-letter/webhooks/{delivery.id}/replay")
     finally:
         app.dependency_overrides.pop(get_session, None)
 
@@ -388,9 +386,7 @@ async def test_replay_dead_letter_webhook_not_found_returns_404(authed_client, w
 
     app.dependency_overrides[get_session] = _fake_session
     try:
-        response = await authed_client.post(
-            f"/api/v1/dead-letter/webhooks/{uuid.uuid4()}/replay"
-        )
+        response = await authed_client.post(f"/api/v1/dead-letter/webhooks/{uuid.uuid4()}/replay")
     finally:
         app.dependency_overrides.pop(get_session, None)
 
@@ -437,9 +433,7 @@ async def test_replay_non_dead_letter_webhook_returns_409(authed_client, ws):
 
     app.dependency_overrides[get_session] = _fake_session
     try:
-        response = await authed_client.post(
-            f"/api/v1/dead-letter/webhooks/{delivery.id}/replay"
-        )
+        response = await authed_client.post(f"/api/v1/dead-letter/webhooks/{delivery.id}/replay")
     finally:
         app.dependency_overrides.pop(get_session, None)
 
