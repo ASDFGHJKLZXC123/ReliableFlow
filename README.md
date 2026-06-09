@@ -2,15 +2,15 @@
 
 ReliableFlow is a planned backend platform for submitting background jobs, processing them asynchronously, delivering signed webhooks, retrying failures safely, inspecting delivery attempts, replaying dead-letter jobs, and monitoring queue health.
 
-**Current state -- Capstone 6 LOCKED as v0.7-production-ready-backend (2026-06-07); final independent lock-gate re-verification PASS (Helmholtz); 204 tests; 91% coverage; no git tag:** Capstones 0–6 are locked. Capstone 6 adds: request-id middleware (`app/core/request_context.py`, injected via `app/main.py`), structured JSON logging (`app/core/logging.py`), `GET /api/v1/metrics/summary` workspace-scoped endpoint, debugging writeups (`docs/debugging/`), Dockerfile finalization (single-stage, python:3.13-slim), Docker Compose finalization (worker and scheduler services, env-configurable ports), GitHub Actions CI (three jobs: `test` -- lint, format-check, run migrations, test with coverage, upload coverage; `migration-check` -- alembic heads + dry-run SQL; `docker-build` -- Docker image build), and observability proof tests (`tests/test_metrics.py`, `tests/test_request_id.py`). Core Build: 193 tests. Full Proof Work suite: 204 tests, 91% coverage. Verifier chain: Core Build -- Noether PASS; Proof Work -- Hilbert PASS; Pre-Revision Summary written; Revision Work -- Nietzsche FAIL, fix iteration 1, Euclid re-verification PASS; Portfolio Work -- Bohr FAIL (request-ID UUID overclaim), fix iteration 1, Darwin FAIL (Compose image tag mismatch), fix iteration 2, Volta PASS; lock-gate -- Fermat FAIL (metrics "delivered" key), fix iteration 1; Plato FAIL (test fixture "delivered" key), fix iteration 2; Helmholtz PASS (final independent lock-gate re-verification). Capstone 6 LOCKED as v0.7-production-ready-backend (2026-06-07); no git tag. **Historical context -- Capstone 5 LOCKED as v0.6-scheduler-replay (Franklin PASS, 2026-06-07):** `scheduled_jobs` table and `ScheduledJob` model, schedule CRUD API, scheduler poll loop, duplicate-run prevention via idempotency key, dead-letter job replay and webhook replay, `audit_events` table; 171 tests at lock. **Historical context -- Capstone 4 LOCKED as v0.5-saas-hardening (Mill PASS, 2026-06-07):** idempotency race hardening, cross-workspace tenant isolation tests, API-key auth docs; 130 tests at that lock. **Historical context -- Capstone 3 locked as v0.4-webhook-delivery (Aristotle PASS, 2026-06-06):** webhook endpoint CRUD, HMAC SHA-256 signed delivery, delivery/attempt inspection routes, mock receiver HMAC verification; 117 tests at that lock. **Ongoing caveats:** test suite uses mocked/faked DB sessions and in-process ASGITransport; no live-DB or live-HTTP integration proof; `FOR UPDATE SKIP LOCKED` live concurrency proof not yet demonstrated against live PostgreSQL; migration DDL verified offline only; no async webhook dispatcher poller wired (deliveries stored but not auto-dispatched); no exactly-once guarantee; actor_id=None for replay audit events; Dockerfile is single-stage with root user (multi-stage/non-root not implemented).
+**Current state -- Capstone 7 LOCKED as v1.0-portfolio-release (2026-06-07); final independent lock-gate PASS (Helmholtz); 204 tests; 91% coverage; git tag: v1.0-portfolio-release.** Capstones 0–7 are locked. Capstone 7 adds a React admin dashboard (`frontend/admin/`) with queue overview, jobs, job detail, webhook endpoints, deliveries, dead-letter, and schedules pages with mock fixtures and API-key entry UX. Capstone 6 adds: request-id middleware (`app/core/request_context.py`, injected via `app/main.py`), structured JSON logging (`app/core/logging.py`), `GET /api/v1/metrics/summary` workspace-scoped endpoint, debugging writeups (`docs/debugging/`), Dockerfile finalization (single-stage, python:3.13-slim), Docker Compose finalization (worker and scheduler services, env-configurable ports), GitHub Actions CI (three jobs: `test` -- lint, format-check, run migrations, test with coverage, upload coverage; `migration-check` -- alembic heads + dry-run SQL; `docker-build` -- Docker image build), and observability proof tests (`tests/test_metrics.py`, `tests/test_request_id.py`). Core Build: 193 tests. Full Proof Work suite: 204 tests, 91% coverage. Verifier chain: Core Build -- Noether PASS; Proof Work -- Hilbert PASS; Pre-Revision Summary written; Revision Work -- Nietzsche FAIL, fix iteration 1, Euclid re-verification PASS; Portfolio Work -- Bohr FAIL (request-ID UUID overclaim), fix iteration 1, Darwin FAIL (Compose image tag mismatch), fix iteration 2, Volta PASS; lock-gate -- Fermat FAIL (metrics "delivered" key), fix iteration 1; Plato FAIL (test fixture "delivered" key), fix iteration 2; Helmholtz PASS (final independent lock-gate re-verification). Capstone 7 LOCKED as v1.0-portfolio-release (2026-06-07); git tag: v1.0-portfolio-release. **Historical context -- Capstone 6 LOCKED as v0.7-production-ready-backend (2026-06-07):** request-id middleware, structured logs, metrics summary, observability proof; 204 tests at lock. **Historical context -- Capstone 5 LOCKED as v0.6-scheduler-replay (Franklin PASS, 2026-06-07):** `scheduled_jobs` table and `ScheduledJob` model, schedule CRUD API, scheduler poll loop, duplicate-run prevention via idempotency key, dead-letter job replay and webhook replay, `audit_events` table; 171 tests at lock. **Historical context -- Capstone 4 LOCKED as v0.5-saas-hardening (Mill PASS, 2026-06-07):** idempotency race hardening, cross-workspace tenant isolation tests, API-key auth docs; 130 tests at that lock. **Historical context -- Capstone 3 locked as v0.4-webhook-delivery (Aristotle PASS, 2026-06-06):** webhook endpoint CRUD, HMAC SHA-256 signed delivery, delivery/attempt inspection routes, mock receiver HMAC verification; 117 tests at that lock. **Ongoing caveats:** test suite uses mocked/faked DB sessions and in-process ASGITransport; no live-DB or live-HTTP integration proof; `FOR UPDATE SKIP LOCKED` live concurrency proof not yet demonstrated against live PostgreSQL; migration DDL verified offline only; no async webhook dispatcher poller wired (deliveries stored but not auto-dispatched); no exactly-once guarantee; actor_id=None for replay audit events; Dockerfile is single-stage with root user (multi-stage/non-root not implemented).
 
 The full build plan is in [BUILDING_PLAN.md](BUILDING_PLAN.md). Capstone progress is tracked in [docs/capstone_status.md](docs/capstone_status.md).
 
-## Portfolio Artifacts (Capstone 6)
+## Portfolio Artifacts (Capstone 7)
 
-- **Architecture diagram** -- [docs/architecture.md](docs/architecture.md) -- full Capstone 6 system diagram (Mermaid), component table, all API endpoints, state machine, CI pipeline, Docker Compose service map, and known limitations.
+- **Architecture diagram** -- [docs/architecture.md](docs/architecture.md) -- full system diagram across Capstones 6–7 (Mermaid), component table, API endpoints, state machine, CI pipeline, Docker Compose service map, and known limitations.
 - **Demo script** -- [scripts/capstone6_demo_flow.sh](scripts/capstone6_demo_flow.sh) -- curl-based walkthrough covering health checks, X-Request-ID echo, metrics summary, job creation, and offline CI/Compose proof commands. Reads `RF_API_KEY` from env; no secrets committed.
-- **Resume bullets** -- [docs/portfolio_resume_bullets.md](docs/portfolio_resume_bullets.md) -- concise truthful bullets covering all six capstones and an honest known-limitations table for portfolio reviewers.
+- **Resume bullets** -- [docs/portfolio_resume_bullets.md](docs/portfolio_resume_bullets.md) -- concise truthful bullets covering all capstones and an honest known-limitations table for portfolio reviewers.
 
 ## Planned Stack
 
@@ -23,7 +23,7 @@ The full build plan is in [BUILDING_PLAN.md](BUILDING_PLAN.md). Capstone progres
 | Testing | pytest, pytest-asyncio, concurrency and E2E tests |
 | DevOps | Docker Compose, GitHub Actions |
 
-## Running Local Checks (Capstone 6 Proof Work / current state)
+## Running Local Checks (Capstone 7 Proof/Portfolio Work)
 
 **Option A — local dev with live DB (Postgres + Redis via Compose)**
 
@@ -55,6 +55,63 @@ uv run alembic upgrade head --sql
 ```
 
 > Note: The `scheduler` service (`app/scheduler/main.py`) is implemented as of Capstone 5. The `worker` service is implemented and locked (Capstone 2, v0.3-worker-retry); it can be started with `python -m app.workers.main` against a live database.
+
+## Capstone 7 -- Admin Dashboard (Locked: v1.0-portfolio-release)
+
+Capstone 7 Portfolio Work is complete as of 2026-06-07. The `frontend/admin/` SPA is scaffolded,
+all seven pages render, and Playwright smoke tests now cover the acceptance criteria in
+headless Chromium.
+
+- **Deliverable target:** v1.0-portfolio-release
+- **Stack:** React 18 + TypeScript + Vite, Tailwind CSS v3, TanStack Query v5, lucide-react
+- **Root directory:** `frontend/admin/`
+- **Pages:** Queue Overview (`/`), Jobs (`/jobs`), Job Detail (`/jobs/:id`), Webhook Endpoints
+  (`/webhook-endpoints`), Deliveries (`/deliveries`), Dead Letter (`/dead-letter`), Schedules
+  (`/schedules`)
+- **Mock mode:** if no API key is set in localStorage, all pages render from static fixtures that
+  match the real backend response shapes; a banner makes the mock state obvious
+- **API key entry:** runtime input stored in localStorage, sent as `X-Api-Key`; clear button
+  reverts to demo mode
+- **Portfolio validation:** `npm run typecheck`, `npm run build`, `npm run test` (headless Chromium via Playwright),
+  and screenshot capture for each dashboard route in `docs/screenshots/`
+- Start log: `docs/implementation-logs/capstone-7/2026-06-07-capstone-7-start.md`
+- Core Build log: `docs/implementation-logs/capstone-7/2026-06-07-claude-code-core-build.md`
+- Proof Work log: `docs/implementation-logs/capstone-7/2026-06-07-claude-code-proof-work.md`
+- Pre-Revision Summary log: `docs/implementation-logs/capstone-7/2026-06-07-capstone-7-pre-revision-summary.md`
+- Revision Work log: `docs/implementation-logs/capstone-7/2026-06-07-capstone-7-revision-work.md`
+
+**Capstone 7 is LOCKED as v1.0-portfolio-release (2026-06-07); git tag: v1.0-portfolio-release.**
+
+### Capstone 7 startup
+
+```bash
+cd frontend/admin
+npm install
+npm run typecheck
+npm run build
+
+# Option A: start app + run Playwright with sandbox-safe bypass
+npm run dev -- --host 127.0.0.1 --port 4173 >/tmp/rf-c7-admin.log 2>&1 &
+PW_NO_WEBSERVER=1 npm run test
+pkill -f "vite -- --host 127.0.0.1 --port 4173" || true
+
+# Option B: if server already running on 4173 (same host)
+PW_NO_WEBSERVER=1 npm run test
+```
+
+### Capstone 7 revision screenshots
+
+- [Queue Overview mock mode](docs/screenshots/capstone-7-home-mock-mode.png)
+- [Jobs list mock mode](docs/screenshots/capstone-7-jobs-mock-mode.png)
+- [Job detail mock mode](docs/screenshots/capstone-7-job-detail-mock-mode.png)
+- [Dead-letter replay request (mock API)](docs/screenshots/capstone-7-dead-letter-replay-mock-api.png)
+- [Webhook endpoints mock mode](docs/screenshots/capstone-7-webhook-endpoints-mock-mode.png)
+- [Deliveries mock mode](docs/screenshots/capstone-7-deliveries-mock-mode.png)
+- [Schedules mock mode](docs/screenshots/capstone-7-schedules-mock-mode.png)
+
+Optional demo GIF: not added in this pass (route screenshots are included instead).
+
+---
 
 ## Next Steps
 

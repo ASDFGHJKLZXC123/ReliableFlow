@@ -47,6 +47,6 @@ docker-build:
 logs:
 	docker compose logs -f
 
-# legacy aliases
+# backward-compatible aliases
 up: compose-up
 down: compose-down

@@ -45,6 +45,13 @@ independent verification gates at each milestone. Python / FastAPI / PostgreSQL
   results), schedule CRUD, dead-letter replay, observability middleware, and
   compiled `FOR UPDATE SKIP LOCKED` SQL inspection.
 
+- Added a React + TypeScript admin dashboard portfolio artifact in
+  `frontend/admin/` (Capstone 7) with seven operational pages: queue overview,
+  jobs list, job detail, webhook endpoints, deliveries, dead-letter queue, and
+  schedules. The dashboard supports runtime API-key entry stored in `localStorage`,
+  mock/demo fallback data when no key is set, and Playwright screenshot coverage
+  in `docs/screenshots` for route rendering and dead-letter replay behavior.
+
 - Containerised the full system with a six-service Docker Compose
   (api / worker / scheduler / postgres / redis / mock-receiver) and a
   GitHub Actions CI pipeline with three jobs: lint + format-check +

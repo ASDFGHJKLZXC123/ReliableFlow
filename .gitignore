@@ -15,3 +15,6 @@ coverage.xml
 .coverage
 *.log
 
+frontend/admin/node_modules/
+frontend/admin/dist/
+frontend/admin/test-results/

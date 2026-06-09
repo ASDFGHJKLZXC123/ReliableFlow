@@ -1,9 +1,10 @@
-# ReliableFlow Architecture (Capstone 6)
+# ReliableFlow Architecture (Capstone 7)
 
 ## System Diagram
 
 ```mermaid
 graph TD
+    Browser["Reviewer Browser"] -->|"HTTP :4173"| AdminSPA["Admin Dashboard SPA\nfrontend/admin\nRoutes: /, /jobs, /jobs/:id, /webhook-endpoints, /deliveries, /dead-letter, /schedules"]
     Client["Client / curl"] -->|"X-Api-Key header"| API
 
     subgraph Docker Compose / CI
@@ -26,6 +27,7 @@ graph TD
         ReqID["Request-ID Middleware\napp/core/request_context.py\nServer-generated: req_ + random hex\nClient-supplied value echoed as-is"]
     end
 
+    AdminSPA -->|"X-Api-Key header; `/api/v1/*` routes via Vite proxy"| API
     Client --> ReqID --> API
 ```
 
@@ -59,6 +61,7 @@ graph TD
 | Demo script (C5) | `scripts/capstone5_demo_flow.sh` | curl demo for schedule CRUD, dead-letter replay |
 | Demo script (C6) | `scripts/capstone6_demo_flow.sh` | curl demo for health, request-id echo, metrics, CI commands |
 | Mock receiver | `mock_receiver/app.py` | Minimal FastAPI server that verifies HMAC signatures for local testing |
+| Admin dashboard SPA | `frontend/admin` | React + TypeScript + Vite frontend for portfolio review: queue overview, jobs, job detail, webhook endpoints, deliveries, dead-letter queue, and schedules; mock/demo mode when no key is configured |
 | Alembic migrations | `alembic/versions/` | Four chained migrations (0001-0004) covering all tables |
 | Dockerfile | `Dockerfile` | Single-stage python:3.13-slim build |
 | Docker Compose | `docker-compose.yml` | api / worker / scheduler / postgres / redis / mock-receiver services |

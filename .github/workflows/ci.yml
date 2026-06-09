@@ -98,3 +98,47 @@ jobs:
 
       - name: Build app image
         run: docker build -t reliableflow:ci .
+
+  frontend-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/admin/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend/admin
+        run: npm ci
+
+      - name: Frontend typecheck
+        working-directory: frontend/admin
+        run: npm run typecheck
+
+      - name: Frontend build
+        working-directory: frontend/admin
+        run: npm run build
+
+      - name: Install Playwright browsers
+        working-directory: frontend/admin
+        run: npx playwright install --with-deps chromium
+
+      - name: Frontend smoke tests
+        working-directory: frontend/admin
+        run: |
+          set -e
+          npm run dev -- --host 127.0.0.1 --port 4173 > /tmp/rf-c7-admin.log 2>&1 &
+          VITE_PID=$!
+          trap 'kill "$VITE_PID" || true' EXIT
+          for attempt in {1..30}; do
+            if curl -sSf http://127.0.0.1:4173 >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          PW_NO_WEBSERVER=1 npm run test
+          kill "$VITE_PID" || true
